@@ -202,7 +202,7 @@ cd tachyon-installer
 go build -o tachyon-installer .
 
 # Кросс-компиляция всех 6 десктопных целей (windows/linux/darwin, amd64 + arm64) в dist/
-go run scripts/build.go -v 1.14.0
+go run scripts/build.go -v 1.15.0
 ```
 
 ---

@@ -202,7 +202,7 @@ cd tachyon-installer
 go build -o tachyon-installer .
 
 # Cross-compile all 6 desktop targets (windows/linux/darwin, amd64 + arm64) into dist/
-go run scripts/build.go -v 1.14.0
+go run scripts/build.go -v 1.15.0
 ```
 
 ---
