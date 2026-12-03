@@ -422,6 +422,7 @@ func ShowOptionsWizard(ctx *AppContext, profile ProfileData) {
 
 	if ctx.Config != nil {
 		optSelector.Preselect(ctx.Config.SelectedEngine, ctx.Config.SelectedMirror, ctx.Config.TachyonVersion, ctx.Config.InstallI18n)
+		optSelector.PreselectEdition(ctx.Config.SelectedEdition)
 	}
 
 	startInstall := func(opts InstallOptions) {

@@ -127,4 +127,18 @@ func TestLoad_LegacySingBoxNormalized(t *testing.T) {
 	if cfg.SelectedEngine != "tachyon-core" {
 		t.Errorf("expected normalized engine tachyon-core, got %q", cfg.SelectedEngine)
 	}
+	if cfg.SelectedEdition != "full" {
+		t.Errorf("expected default edition full, got %q", cfg.SelectedEdition)
+	}
+}
+
+func TestLoad_SelectedEditionNormalized(t *testing.T) {
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "config.json")
+	os.WriteFile(path, []byte(`{"router_ip":"192.168.1.1","selected_edition":"LITE"}`), 0644)
+
+	cfg := config.Load(path)
+	if cfg.SelectedEdition != "light" {
+		t.Errorf("expected normalized edition light, got %q", cfg.SelectedEdition)
+	}
 }

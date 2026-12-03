@@ -14,29 +14,31 @@ import (
 
 // Config holds the setup and connection parameters for the target router.
 type Config struct {
-	RouterIP       string `json:"router_ip"`
-	SSHPort        int    `json:"ssh_port"`
-	Username       string `json:"username"`
-	Password       string `json:"-"` // never written to disk
-	KeyPath        string `json:"key_path,omitempty"`
-	TachyonVersion string `json:"tachyon_version,omitempty"`
-	SelectedEngine string `json:"selected_engine,omitempty"`
-	SelectedMirror string `json:"selected_mirror,omitempty"`
-	InstallI18n    bool   `json:"install_i18n"`
-	InstallZRAM    bool   `json:"install_zram"`
+	RouterIP        string `json:"router_ip"`
+	SSHPort         int    `json:"ssh_port"`
+	Username        string `json:"username"`
+	Password        string `json:"-"` // never written to disk
+	KeyPath         string `json:"key_path,omitempty"`
+	TachyonVersion  string `json:"tachyon_version,omitempty"`
+	SelectedEngine  string `json:"selected_engine,omitempty"`
+	SelectedEdition string `json:"selected_edition,omitempty"`
+	SelectedMirror  string `json:"selected_mirror,omitempty"`
+	InstallI18n     bool   `json:"install_i18n"`
+	InstallZRAM     bool   `json:"install_zram"`
 }
 
 // DefaultConfig returns a Config with sensible defaults (auto-detected gateway IP).
 func DefaultConfig() *Config {
 	return &Config{
-		RouterIP:       GetDefaultGateway(),
-		SSHPort:        22,
-		Username:       "root",
-		Password:       "",
-		TachyonVersion: "latest",
-		SelectedEngine: "tachyon-core",
-		SelectedMirror: "auto",
-		InstallI18n:    true,
+		RouterIP:        GetDefaultGateway(),
+		SSHPort:         22,
+		Username:        "root",
+		Password:        "",
+		TachyonVersion:  "latest",
+		SelectedEngine:  "tachyon-core",
+		SelectedEdition: "full",
+		SelectedMirror:  "auto",
+		InstallI18n:     true,
 	}
 }
 
@@ -50,6 +52,12 @@ func Load(path string) *Config {
 			switch strings.ToLower(strings.TrimSpace(cfg.SelectedEngine)) {
 			case "", "core", "tachyon-core", "sing-box", "sing-box-extended", "sing-box-extended-compressed", "sing-box-tiny", "sing-box-lx":
 				cfg.SelectedEngine = "tachyon-core"
+			}
+			switch strings.ToLower(strings.TrimSpace(cfg.SelectedEdition)) {
+			case "light", "lite":
+				cfg.SelectedEdition = "light"
+			default:
+				cfg.SelectedEdition = "full"
 			}
 			if cfg.SelectedMirror == "" {
 				cfg.SelectedMirror = "auto"

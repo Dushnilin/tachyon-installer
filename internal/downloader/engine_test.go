@@ -158,3 +158,44 @@ func TestFilterTachyonCoreAssets_V058Packages(t *testing.T) {
 	}
 }
 
+func TestFilterTachyonCoreAssetsForEdition(t *testing.T) {
+	bothAssets := []downloader.ReleaseAsset{
+		{Name: "tachyon-core-aarch64-v0.6.0_light.apk", BrowserDownloadURL: "https://example.com/apk-arm64-light"},
+		{Name: "tachyon-core-aarch64-v0.6.0.apk", BrowserDownloadURL: "https://example.com/apk-arm64-full"},
+		{Name: "tachyon-core-linux-amd64-v0.6.0.tar.gz", BrowserDownloadURL: "https://example.com/tgz-amd64-full"},
+		{Name: "tachyon-core-linux-amd64-v0.6.0_light.tar.gz", BrowserDownloadURL: "https://example.com/tgz-amd64-light"},
+	}
+
+	fullRes, err := downloader.FilterTachyonCoreAssetsForEdition(bothAssets, "aarch64_generic", "arm64", "apk", "v0.6.0", "full")
+	if err != nil || len(fullRes) != 1 || fullRes[0].URL != "https://example.com/apk-arm64-full" {
+		t.Fatalf("expected full apk even when _light appears first, got err=%v res=%+v", err, fullRes)
+	}
+
+	lightRes, err := downloader.FilterTachyonCoreAssetsForEdition(bothAssets, "aarch64_generic", "arm64", "apk", "v0.6.0", "light")
+	if err != nil || len(lightRes) != 1 || lightRes[0].URL != "https://example.com/apk-arm64-light" {
+		t.Fatalf("expected light apk, got err=%v res=%+v", err, lightRes)
+	}
+
+	lightTgz, err := downloader.FilterTachyonCoreAssetsForEdition(bothAssets, "x86_64", "amd64", "ipk", "v0.6.0", "light")
+	if err != nil || len(lightTgz) != 1 || lightTgz[0].URL != "https://example.com/tgz-amd64-light" {
+		t.Fatalf("expected light tar.gz fallback, got err=%v res=%+v", err, lightTgz)
+	}
+
+	// Light edition must fall back to full asset when release has no _light builds
+	fullOnly := []downloader.ReleaseAsset{
+		{Name: "tachyon-core-aarch64-v0.6.0.apk", BrowserDownloadURL: "https://example.com/apk-arm64-full"},
+	}
+	fallbackRes, err := downloader.FilterTachyonCoreAssetsForEdition(fullOnly, "aarch64_generic", "arm64", "apk", "v0.6.0", "light")
+	if err != nil || len(fallbackRes) != 1 || fallbackRes[0].URL != "https://example.com/apk-arm64-full" {
+		t.Fatalf("expected light->full fallback, got err=%v res=%+v", err, fallbackRes)
+	}
+
+	// Full edition must strictly exclude _light builds
+	lightOnly := []downloader.ReleaseAsset{
+		{Name: "tachyon-core-aarch64-v0.6.0_light.apk", BrowserDownloadURL: "https://example.com/apk-arm64-light"},
+	}
+	if _, err := downloader.FilterTachyonCoreAssetsForEdition(lightOnly, "aarch64_generic", "arm64", "apk", "v0.6.0", "full"); err == nil {
+		t.Errorf("expected error when only _light asset exists and full edition is requested")
+	}
+}
+

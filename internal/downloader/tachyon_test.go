@@ -89,3 +89,46 @@ func TestResolveTachyonAssetsForArch_V2Beta(t *testing.T) {
 		t.Errorf("unexpected v2 ipk assets: %+v", ipkRes)
 	}
 }
+
+func TestResolveTachyonAssetsForArchAndEdition_LightAndFull(t *testing.T) {
+	// Place _light assets BEFORE full assets to verify strict edition separation.
+	rel := &downloader.TachyonRelease{
+		TagName:    "v2.0.0-rc.1",
+		Prerelease: true,
+		Assets: []struct {
+			Name               string `json:"name"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+			Size               int64  `json:"size"`
+		}{
+			{Name: "SHA256SUMS", BrowserDownloadURL: "https://example.com/SHA256SUMS"},
+			{Name: "tachyon-aarch64-v2.0.0-rc.1_light.apk", BrowserDownloadURL: "https://example.com/aarch64-light.apk"},
+			{Name: "tachyon-aarch64-v2.0.0-rc.1.apk", BrowserDownloadURL: "https://example.com/aarch64-full.apk"},
+			{Name: "tachyon-x86_64-v2.0.0-rc.1.ipk", BrowserDownloadURL: "https://example.com/x86_64-full.ipk"},
+			{Name: "tachyon-x86_64-v2.0.0-rc.1_light.ipk", BrowserDownloadURL: "https://example.com/x86_64-light.ipk"},
+		},
+	}
+
+	fullAPK, err := downloader.ResolveTachyonAssetsForArchAndEdition(rel, true, true, "aarch64_cortex-a53", "arm64", "full")
+	if err != nil || fullAPK.BackendName != "tachyon-aarch64-v2.0.0-rc.1.apk" {
+		t.Fatalf("full apk mismatch: err=%v res=%+v", err, fullAPK)
+	}
+	lightAPK, err := downloader.ResolveTachyonAssetsForArchAndEdition(rel, true, true, "aarch64_cortex-a53", "arm64", "light")
+	if err != nil || lightAPK.BackendName != "tachyon-aarch64-v2.0.0-rc.1_light.apk" {
+		t.Fatalf("light apk mismatch: err=%v res=%+v", err, lightAPK)
+	}
+	fullIPK, err := downloader.ResolveTachyonAssetsForArchAndEdition(rel, false, true, "x86_64", "amd64", "full")
+	if err != nil || fullIPK.BackendName != "tachyon-x86_64-v2.0.0-rc.1.ipk" {
+		t.Fatalf("full ipk mismatch: err=%v res=%+v", err, fullIPK)
+	}
+	lightIPK, err := downloader.ResolveTachyonAssetsForArchAndEdition(rel, false, true, "x86_64", "amd64", "light")
+	if err != nil || lightIPK.BackendName != "tachyon-x86_64-v2.0.0-rc.1_light.ipk" {
+		t.Fatalf("light ipk mismatch: err=%v res=%+v", err, lightIPK)
+	}
+
+	// Deterministic fallback when release Assets list is empty
+	emptyRel := &downloader.TachyonRelease{TagName: "v2.0.0"}
+	fallbackLight, err := downloader.ResolveTachyonAssetsForArchAndEdition(emptyRel, true, false, "aarch64_generic", "arm64", "light")
+	if err != nil || fallbackLight.BackendName != "tachyon-aarch64-v2.0.0_light.apk" {
+		t.Fatalf("fallback light mismatch: err=%v res=%+v", err, fallbackLight)
+	}
+}

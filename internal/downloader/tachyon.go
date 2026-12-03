@@ -8,6 +8,29 @@ import (
 	"strings"
 )
 
+const (
+	// EditionFull installs the full feature set (routing, server modules, bots).
+	EditionFull = "full"
+	// EditionLight installs the lightweight client-only edition.
+	EditionLight = "light"
+)
+
+// NormalizeEdition normalizes an edition string to EditionFull or EditionLight.
+func NormalizeEdition(edition string) string {
+	switch strings.ToLower(strings.TrimSpace(edition)) {
+	case "light", "lite", "_light":
+		return EditionLight
+	default:
+		return EditionFull
+	}
+}
+
+// IsLightAssetName reports whether a release asset filename belongs to a Light edition build.
+func IsLightAssetName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	return strings.Contains(lower, "_light.") || strings.HasSuffix(lower, "_light")
+}
+
 // TachyonRelease represents a release from Dushnilin/tachyon.
 type TachyonRelease struct {
 	TagName     string `json:"tag_name"`
@@ -248,6 +271,8 @@ func buildDeterministicRelease(tag string) *TachyonRelease {
 			names = append(names,
 				fmt.Sprintf("tachyon-%s-v%s.ipk", arch, cleanVer),
 				fmt.Sprintf("tachyon-%s-v%s.apk", arch, cleanVer),
+				fmt.Sprintf("tachyon-%s-v%s_light.ipk", arch, cleanVer),
+				fmt.Sprintf("tachyon-%s-v%s_light.apk", arch, cleanVer),
 			)
 		}
 		names = append(names, "SHA256SUMS")
@@ -278,14 +303,20 @@ func ResolveTachyonAssets(rel *TachyonRelease, isAPK bool, needI18n bool) (*Tach
 	return ResolveTachyonAssetsForArch(rel, isAPK, needI18n, "", "")
 }
 
-// ResolveTachyonAssetsForArch identifies matching .ipk or .apk assets for both Tachyon 1.x and 2.0+.
+// ResolveTachyonAssetsForArch identifies matching .ipk or .apk assets for both Tachyon 1.x and 2.0+ (Full edition).
 func ResolveTachyonAssetsForArch(rel *TachyonRelease, isAPK bool, needI18n bool, distribArch, rawArch string) (*TachyonAssetsToDownload, error) {
+	return ResolveTachyonAssetsForArchAndEdition(rel, isAPK, needI18n, distribArch, rawArch, EditionFull)
+}
+
+// ResolveTachyonAssetsForArchAndEdition identifies matching .ipk or .apk assets for Tachyon 1.x and 2.0+ (Full or Light).
+func ResolveTachyonAssetsForArchAndEdition(rel *TachyonRelease, isAPK bool, needI18n bool, distribArch, rawArch, edition string) (*TachyonAssetsToDownload, error) {
 	ext := "ipk"
 	if isAPK {
 		ext = "apk"
 	}
 
 	cleanVer := strings.TrimPrefix(rel.TagName, "v")
+	wantLight := NormalizeEdition(edition) == EditionLight
 
 	isV2 := IsV2Tag(rel.TagName)
 	if !isV2 {
@@ -311,7 +342,11 @@ func ResolveTachyonAssetsForArch(rel *TachyonRelease, isAPK bool, needI18n bool,
 			IsAPK:   isAPK,
 			IsV2:    true,
 		}
-		exactName := fmt.Sprintf("tachyon-%s-v%s.%s", arch2, cleanVer, ext)
+		editionSuffix := ""
+		if wantLight {
+			editionSuffix = "_light"
+		}
+		exactName := fmt.Sprintf("tachyon-%s-v%s%s.%s", arch2, cleanVer, editionSuffix, ext)
 		archPrefix := fmt.Sprintf("tachyon-%s-", arch2)
 
 		for _, a := range rel.Assets {
@@ -319,7 +354,7 @@ func ResolveTachyonAssetsForArch(rel *TachyonRelease, isAPK bool, needI18n bool,
 			if name == exactName {
 				res.BackendURL = a.BrowserDownloadURL
 				res.BackendName = name
-			} else if res.BackendURL == "" && strings.HasPrefix(name, archPrefix) && strings.HasSuffix(name, "."+ext) {
+			} else if res.BackendURL == "" && IsLightAssetName(name) == wantLight && strings.HasPrefix(name, archPrefix) && strings.HasSuffix(name, "."+ext) {
 				res.BackendURL = a.BrowserDownloadURL
 				res.BackendName = name
 			} else if name == "SHA256SUMS" || (res.SHA256URL == "" && name == "sha256sums.txt") {

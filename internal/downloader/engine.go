@@ -42,7 +42,7 @@ type EngineDownload struct {
 	IsPackage  bool // true if .ipk or .apk, false if tar.gz binary archive
 }
 
-// ResolveEngineAssets finds all matching assets for the router architecture.
+// ResolveEngineAssets finds all matching assets for the router architecture (Full edition).
 func ResolveEngineAssets(
 	ctx context.Context,
 	client *Client,
@@ -50,6 +50,19 @@ func ResolveEngineAssets(
 	distribArch string,
 	rawArch string,
 	isAPK bool,
+) ([]*EngineDownload, error) {
+	return ResolveEngineAssetsForEdition(ctx, client, engine, distribArch, rawArch, isAPK, EditionFull)
+}
+
+// ResolveEngineAssetsForEdition finds matching assets for the router architecture and requested edition ("full" or "light").
+func ResolveEngineAssetsForEdition(
+	ctx context.Context,
+	client *Client,
+	engine EngineType,
+	distribArch string,
+	rawArch string,
+	isAPK bool,
+	edition string,
 ) ([]*EngineDownload, error) {
 	if engine == EngineSkip || engine == "" {
 		return []*EngineDownload{{EngineType: EngineSkip}}, nil
@@ -62,7 +75,7 @@ func ResolveEngineAssets(
 
 	switch NormalizeEngine(string(engine)) {
 	case EngineTachyonCore:
-		return resolveTachyonCore(ctx, client, distribArch, rawArch, ext)
+		return resolveTachyonCore(ctx, client, distribArch, rawArch, ext, edition)
 	default:
 		return nil, fmt.Errorf("unsupported engine type: %s", engine)
 	}
@@ -209,7 +222,7 @@ func isTachyonCoreArchiveMatch(name, normArch, distribArch string) bool {
 	return tachyonCoreArchMatches(n, normArch, distribArch)
 }
 
-func resolveTachyonCore(ctx context.Context, client *Client, distribArch, rawArch, ext string) ([]*EngineDownload, error) {
+func resolveTachyonCore(ctx context.Context, client *Client, distribArch, rawArch, ext, edition string) ([]*EngineDownload, error) {
 	repo := "Dushnilin/tachyon-core"
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo)
 
@@ -245,58 +258,78 @@ func resolveTachyonCore(ctx context.Context, client *Client, distribArch, rawArc
 		})
 	}
 
-	return FilterTachyonCoreAssets(assets, distribArch, rawArch, ext, rel.TagName)
+	return FilterTachyonCoreAssetsForEdition(assets, distribArch, rawArch, ext, rel.TagName, edition)
 }
 
-// FilterTachyonCoreAssets matches the best tachyon-core package or binary archive for the router architecture.
+// FilterTachyonCoreAssets matches the best Full-edition tachyon-core package or binary archive for the router architecture.
 func FilterTachyonCoreAssets(assets []ReleaseAsset, distribArch, rawArch, ext, tagName string) ([]*EngineDownload, error) {
+	return FilterTachyonCoreAssetsForEdition(assets, distribArch, rawArch, ext, tagName, EditionFull)
+}
+
+// FilterTachyonCoreAssetsForEdition matches the best tachyon-core package or binary archive for the router architecture and edition.
+// When edition is "light" and no _light asset is published in the release, it falls back to the full asset.
+// When edition is "full", _light assets are strictly excluded.
+func FilterTachyonCoreAssetsForEdition(assets []ReleaseAsset, distribArch, rawArch, ext, tagName, edition string) ([]*EngineDownload, error) {
 	normArch := NormalizeArch(rawArch)
 	if normArch == "" {
 		normArch = NormalizeArch(distribArch)
 	}
-
-	// 1. Check classic OpenWrt package naming (tachyon-core_*_<arch>.<ext>)
 	candidates := getArchCandidates(distribArch, normArch)
-	for _, cand := range candidates {
-		suffix := "_" + cand + "." + ext
+
+	matchVariant := func(wantLight bool) []*EngineDownload {
+		// 1. Check classic OpenWrt package naming (tachyon-core_*_<arch>.<ext>)
+		for _, cand := range candidates {
+			suffix := "_" + cand + "." + ext
+			for _, a := range assets {
+				lowerName := strings.ToLower(a.Name)
+				if IsLightAssetName(lowerName) == wantLight && !isForeignPlatformAsset(lowerName) && strings.HasPrefix(lowerName, "tachyon-core") && strings.HasSuffix(lowerName, suffix) {
+					return []*EngineDownload{{
+						EngineType: EngineTachyonCore,
+						Version:    tagName,
+						URL:        a.BrowserDownloadURL,
+						Filename:   a.Name,
+						IsPackage:  true,
+					}}
+				}
+			}
+		}
+
+		// 2. Check tachyon-core native package naming (e.g. tachyon-core-aarch64-v0.5.8[_light].apk / .ipk)
 		for _, a := range assets {
-			lowerName := strings.ToLower(a.Name)
-			if !isForeignPlatformAsset(lowerName) && strings.HasPrefix(lowerName, "tachyon-core") && strings.HasSuffix(lowerName, suffix) {
+			if IsLightAssetName(a.Name) == wantLight && isTachyonCorePackageMatch(a.Name, normArch, distribArch, ext) {
 				return []*EngineDownload{{
 					EngineType: EngineTachyonCore,
 					Version:    tagName,
 					URL:        a.BrowserDownloadURL,
 					Filename:   a.Name,
 					IsPackage:  true,
-				}}, nil
+				}}
 			}
 		}
+
+		// 3. Binary archive match (.tar.gz):
+		for _, a := range assets {
+			if IsLightAssetName(a.Name) == wantLight && isTachyonCoreArchiveMatch(a.Name, normArch, distribArch) {
+				return []*EngineDownload{{
+					EngineType: EngineTachyonCore,
+					Version:    tagName,
+					URL:        a.BrowserDownloadURL,
+					Filename:   a.Name,
+					IsPackage:  false,
+				}}
+			}
+		}
+
+		return nil
 	}
 
-	// 2. Check tachyon-core native package naming (e.g. tachyon-core-aarch64-v0.5.8.apk / .ipk)
-	for _, a := range assets {
-		if isTachyonCorePackageMatch(a.Name, normArch, distribArch, ext) {
-			return []*EngineDownload{{
-				EngineType: EngineTachyonCore,
-				Version:    tagName,
-				URL:        a.BrowserDownloadURL,
-				Filename:   a.Name,
-				IsPackage:  true,
-			}}, nil
+	if NormalizeEdition(edition) == EditionLight {
+		if matched := matchVariant(true); matched != nil {
+			return matched, nil
 		}
 	}
-
-	// 3. Binary archive match (.tar.gz):
-	for _, a := range assets {
-		if isTachyonCoreArchiveMatch(a.Name, normArch, distribArch) {
-			return []*EngineDownload{{
-				EngineType: EngineTachyonCore,
-				Version:    tagName,
-				URL:        a.BrowserDownloadURL,
-				Filename:   a.Name,
-				IsPackage:  false,
-			}}, nil
-		}
+	if matched := matchVariant(false); matched != nil {
+		return matched, nil
 	}
 
 	return nil, fmt.Errorf("tachyon-core binary archive not found for arch %s / %s in release %s", distribArch, normArch, tagName)

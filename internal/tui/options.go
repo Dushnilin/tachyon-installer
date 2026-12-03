@@ -7,6 +7,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
+	dlpkg "tachyon-installer/internal/downloader"
 	routerpkg "tachyon-installer/internal/router"
 )
 
@@ -70,6 +71,7 @@ type OptionsSelector struct {
 	// 4. Localization & System Options
 	installRussian bool
 	installZRAM    bool
+	installLight   bool
 	langCursor     int
 
 	// Active section focus (0..5)
@@ -171,6 +173,7 @@ func NewOptionsSelector(profile ProfileData) *OptionsSelector {
 
 		installRussian: true,
 		installZRAM:    defaultZRAM,
+		installLight:   false,
 		langCursor:     0,
 		activeSection:  SectionEngine,
 	}
@@ -192,12 +195,18 @@ func (opt *OptionsSelector) GetInstallOptions() InstallOptions {
 		}
 	}
 
+	edition := dlpkg.EditionFull
+	if opt.installLight {
+		edition = dlpkg.EditionLight
+	}
+
 	return InstallOptions{
-		TachyonVersion: ver,
-		SelectedEngine: engineKey,
-		SelectedMirror: mirrorKey,
-		InstallI18n:    opt.installRussian,
-		InstallZRAM:    opt.installZRAM,
+		TachyonVersion:  ver,
+		SelectedEngine:  engineKey,
+		SelectedEdition: edition,
+		SelectedMirror:  mirrorKey,
+		InstallI18n:     opt.installRussian,
+		InstallZRAM:     opt.installZRAM,
 	}
 }
 
@@ -526,55 +535,41 @@ func (opt *OptionsSelector) Draw(screen tcell.Screen) {
 	opt.printClip(screen, sec4Header, x, curY, width, tview.AlignLeft, tcell.ColorDefault)
 	curY++
 
-	// 4.1 Russian language
-	ruCheck := fmt.Sprintf("%s[ ]%s", TagDark, TagReset)
-	if opt.installRussian {
-		ruCheck = fmt.Sprintf("%s[✓]%s", TagGreenBold, TagReset)
+	// 4.1 Russian language, 4.2 zRAM swap, 4.3 Light edition
+	renderSystemCheck := func(idx int, checked bool, label string, toggle func()) {
+		mark := fmt.Sprintf("%s[ ]%s", TagDark, TagReset)
+		if checked {
+			mark = fmt.Sprintf("%s[✓]%s", TagGreenBold, TagReset)
+		}
+		cursorPrefix := "    "
+		highlightOpen := ""
+		highlightClose := ""
+		if opt.activeSection == SectionLang && opt.langCursor == idx {
+			cursorPrefix = fmt.Sprintf("  %s▶%s ", TagCyanBold, TagReset)
+			highlightOpen = "[#ffffff:#0284c7:b]"
+			highlightClose = "[-]"
+		}
+		opt.printClip(screen, fmt.Sprintf("%s%s%s %s%s%s%s",
+			cursorPrefix, highlightOpen, mark, TagSubText, label, TagReset, highlightClose), x, curY, width, tview.AlignLeft, tcell.ColorDefault)
+		opt.clickTargets = append(opt.clickTargets, optClickTarget{
+			x1: x, y1: curY, x2: x + width, y2: curY,
+			onClick: func() {
+				opt.activeSection = SectionLang
+				opt.langCursor = idx
+				toggle()
+			},
+		})
+		curY++
 	}
-	ruCursorPrefix := "    "
-	ruHighlightOpen := ""
-	ruHighlightClose := ""
-	if opt.activeSection == SectionLang && opt.langCursor == 0 {
-		ruCursorPrefix = fmt.Sprintf("  %s▶%s ", TagCyanBold, TagReset)
-		ruHighlightOpen = "[#ffffff:#0284c7:b]"
-		ruHighlightClose = "[-]"
-	}
-	opt.printClip(screen, fmt.Sprintf("%s%s%s %sУстановить русский языковой пакет LuCI (luci-i18n-tachyon-ru)%s%s",
-		ruCursorPrefix, ruHighlightOpen, ruCheck, TagSubText, TagReset, ruHighlightClose), x, curY, width, tview.AlignLeft, tcell.ColorDefault)
-	opt.clickTargets = append(opt.clickTargets, optClickTarget{
-		x1: x, y1: curY, x2: x + width, y2: curY,
-		onClick: func() {
-			opt.activeSection = SectionLang
-			opt.langCursor = 0
-			opt.installRussian = !opt.installRussian
-		},
+	renderSystemCheck(0, opt.installRussian, "Установить русский языковой пакет LuCI (luci-i18n-tachyon-ru)", func() {
+		opt.installRussian = !opt.installRussian
 	})
-	curY++
-
-	// 4.2 zRAM swap
-	zramCheck := fmt.Sprintf("%s[ ]%s", TagDark, TagReset)
-	if opt.installZRAM {
-		zramCheck = fmt.Sprintf("%s[✓]%s", TagGreenBold, TagReset)
-	}
-	zramCursorPrefix := "    "
-	zramHighlightOpen := ""
-	zramHighlightClose := ""
-	if opt.activeSection == SectionLang && opt.langCursor == 1 {
-		zramCursorPrefix = fmt.Sprintf("  %s▶%s ", TagCyanBold, TagReset)
-		zramHighlightOpen = "[#ffffff:#0284c7:b]"
-		zramHighlightClose = "[-]"
-	}
-	opt.printClip(screen, fmt.Sprintf("%s%s%s %sВключить zRAM-swap (сжатый SWAP в RAM для защиты от OOM)%s%s",
-		zramCursorPrefix, zramHighlightOpen, zramCheck, TagSubText, TagReset, zramHighlightClose), x, curY, width, tview.AlignLeft, tcell.ColorDefault)
-	opt.clickTargets = append(opt.clickTargets, optClickTarget{
-		x1: x, y1: curY, x2: x + width, y2: curY,
-		onClick: func() {
-			opt.activeSection = SectionLang
-			opt.langCursor = 1
-			opt.installZRAM = !opt.installZRAM
-		},
+	renderSystemCheck(1, opt.installZRAM, "Включить zRAM-swap (сжатый SWAP в RAM для защиты от OOM)", func() {
+		opt.installZRAM = !opt.installZRAM
 	})
-	curY++
+	renderSystemCheck(2, opt.installLight, "Редакция Light (клиентская версия без серверных модулей)", func() {
+		opt.installLight = !opt.installLight
+	})
 
 	// -------------------------------------------------------------
 	// SECTION 5 & 6: ACTION BUTTONS
@@ -976,6 +971,16 @@ func (opt *OptionsSelector) InputHandler() func(event *tcell.EventKey, setFocus 
 			}
 
 		case SectionLang:
+			toggleLang := func() {
+				switch opt.langCursor {
+				case 0:
+					opt.installRussian = !opt.installRussian
+				case 1:
+					opt.installZRAM = !opt.installZRAM
+				case 2:
+					opt.installLight = !opt.installLight
+				}
+			}
 			switch event.Key() {
 			case tcell.KeyUp:
 				if opt.langCursor > 0 {
@@ -984,7 +989,7 @@ func (opt *OptionsSelector) InputHandler() func(event *tcell.EventKey, setFocus 
 					opt.activeSection = SectionMirror
 				}
 			case tcell.KeyDown:
-				if opt.langCursor < 1 {
+				if opt.langCursor < 2 {
 					opt.langCursor++
 				} else {
 					opt.activeSection = SectionBtnInstall
@@ -994,18 +999,10 @@ func (opt *OptionsSelector) InputHandler() func(event *tcell.EventKey, setFocus 
 			case tcell.KeyLeft:
 				opt.activeSection = SectionMirror
 			case tcell.KeyEnter:
-				if opt.langCursor == 0 {
-					opt.installRussian = !opt.installRussian
-				} else {
-					opt.installZRAM = !opt.installZRAM
-				}
+				toggleLang()
 			case tcell.KeyRune:
 				if event.Rune() == ' ' {
-					if opt.langCursor == 0 {
-						opt.installRussian = !opt.installRussian
-					} else {
-						opt.installZRAM = !opt.installZRAM
-					}
+					toggleLang()
 				}
 			}
 
@@ -1013,7 +1010,7 @@ func (opt *OptionsSelector) InputHandler() func(event *tcell.EventKey, setFocus 
 			switch event.Key() {
 			case tcell.KeyUp:
 				opt.activeSection = SectionLang
-				opt.langCursor = 1
+				opt.langCursor = 2
 			case tcell.KeyRight:
 				if opt.hasInstalledTachyon() {
 					opt.activeSection = SectionBtnHotSwap
@@ -1189,6 +1186,11 @@ func (opt *OptionsSelector) Preselect(engine, mirror, version string, installRus
 	opt.installRussian = installRussian
 	opt.prefVersion = version
 	opt.applyPrefVersion()
+}
+
+// PreselectEdition sets the initial Full or Light edition choice.
+func (opt *OptionsSelector) PreselectEdition(edition string) {
+	opt.installLight = (dlpkg.NormalizeEdition(edition) == dlpkg.EditionLight)
 }
 
 // applyPrefVersion selects the preferred version in the current list, or falls back

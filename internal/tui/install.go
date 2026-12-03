@@ -148,6 +148,7 @@ func RunExpressInstall(ctx *AppContext, opts InstallOptions) {
 
 		cfg.SelectedMirror = opts.SelectedMirror
 		cfg.SelectedEngine = opts.SelectedEngine
+		cfg.SelectedEdition = opts.SelectedEdition
 		cfg.TachyonVersion = opts.TachyonVersion
 		cfg.InstallI18n = opts.InstallI18n
 		cfg.Save("manager_config.json")
@@ -163,7 +164,7 @@ func RunExpressInstall(ctx *AppContext, opts InstallOptions) {
 		defer staging.Cleanup()
 
 		// 3a. Resolve Tachyon Release
-		ctx.ConsoleWritef("[#cbd5e1]⚡ Запрос релиза Tachyon (%s)...[-]\n", opts.TachyonVersion)
+		ctx.ConsoleWritef("[#cbd5e1]⚡ Запрос релиза Tachyon (%s, %s)...[-]\n", opts.TachyonVersion, opts.SelectedEdition)
 		tachyonRel, err := dlpkg.FetchTachyonReleaseByTag(context.Background(), dlClient, opts.TachyonVersion)
 		if err != nil {
 			ctx.ConsoleWritef("[#ef5350]❌ Ошибка получения релиза Tachyon: %v[-]\n", err)
@@ -171,7 +172,7 @@ func RunExpressInstall(ctx *AppContext, opts InstallOptions) {
 		}
 		ctx.ConsoleWritef("[#22c55e]✓ Найден релиз: [#f1f5f9]Tachyon %s[-][-]\n", tachyonRel.TagName)
 
-		tachyonAssets, err := dlpkg.ResolveTachyonAssetsForArch(tachyonRel, isAPK, opts.InstallI18n, distribArch, detectedArch)
+		tachyonAssets, err := dlpkg.ResolveTachyonAssetsForArchAndEdition(tachyonRel, isAPK, opts.InstallI18n, distribArch, detectedArch, opts.SelectedEdition)
 		if err != nil {
 			ctx.ConsoleWritef("[#ef5350]❌ Ошибка разрешения файлов Tachyon: %v[-]\n", err)
 			return
@@ -199,13 +200,14 @@ func RunExpressInstall(ctx *AppContext, opts InstallOptions) {
 				archLabel = fmt.Sprintf("%s (%s)", detectedArch, distribArch)
 			}
 			ctx.ConsoleWritef("\n[#cbd5e1]⚡ Разрешение ядра прокси [#38bdf8]%s[-] для архитектуры [#38bdf8]%s[-]...[-]\n", opts.SelectedEngine, archLabel)
-			engineAssets, err := dlpkg.ResolveEngineAssets(
+			engineAssets, err := dlpkg.ResolveEngineAssetsForEdition(
 				context.Background(),
 				dlClient,
 				dlpkg.EngineType(opts.SelectedEngine),
 				distribArch,
 				detectedArch,
 				isAPK,
+				opts.SelectedEdition,
 			)
 			if err != nil {
 				ctx.ConsoleWritef("[#eab308]⚠️ Не удалось автоматически найти пакет ядра: %v[-]\n", err)

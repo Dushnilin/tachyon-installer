@@ -25,11 +25,12 @@ func StripANSI(str string) string {
 
 // InstallOptions holds the parameters chosen by the user in the wizard.
 type InstallOptions struct {
-	TachyonVersion string
-	SelectedEngine string
-	SelectedMirror string
-	InstallI18n    bool
-	InstallZRAM    bool
+	TachyonVersion  string
+	SelectedEngine  string
+	SelectedEdition string
+	SelectedMirror  string
+	InstallI18n     bool
+	InstallZRAM     bool
 }
 
 // Central Control Hub actions for main menu navigation.

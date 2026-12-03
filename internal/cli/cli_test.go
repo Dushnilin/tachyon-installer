@@ -168,3 +168,27 @@ func TestParseFlags_HeadlessTriggers(t *testing.T) {
 	}
 }
 
+func TestParseFlags_EditionAndLight(t *testing.T) {
+	cfg := appconfig.DefaultConfig()
+
+	optsDef, err := ParseFlags([]string{}, cfg, "v2.0.0")
+	if err != nil || optsDef.Edition != "full" {
+		t.Fatalf("expected default Edition='full', got err=%v edition=%q", err, optsDef.Edition)
+	}
+
+	optsLightFlag, err := ParseFlags([]string{"-light"}, cfg, "v2.0.0")
+	if err != nil || optsLightFlag.Edition != "light" {
+		t.Fatalf("expected -light to set Edition='light', got err=%v edition=%q", err, optsLightFlag.Edition)
+	}
+
+	optsEd, err := ParseFlags([]string{"-edition", "lite"}, cfg, "v2.0.0")
+	if err != nil || optsEd.Edition != "light" {
+		t.Fatalf("expected -edition lite to normalize to 'light', got err=%v edition=%q", err, optsEd.Edition)
+	}
+
+	optsUnknown, err := ParseFlags([]string{"-edition", "custom"}, cfg, "v2.0.0")
+	if err != nil || optsUnknown.Edition != "full" {
+		t.Fatalf("expected unknown -edition to fall back to 'full', got err=%v edition=%q", err, optsUnknown.Edition)
+	}
+}
+

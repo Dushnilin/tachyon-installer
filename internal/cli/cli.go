@@ -36,6 +36,8 @@ type Options struct {
 	Engine         string
 	Mirror         string
 	Version        string
+	Edition        string
+	Light          bool
 	InstallI18n    bool
 	InstallZRAM    bool
 	Subscription   string
@@ -94,6 +96,8 @@ func ParseFlags(args []string, defaultCfg *appconfig.Config, appVersion string) 
 	fs.StringVar(&opts.SwitchEngine, "switch-engine", "", "Обновление/переключение активного ядра (tachyon-core) на роутере без переустановки LuCI")
 	fs.StringVar(&opts.Mirror, "mirror", defaultCfg.SelectedMirror, "Зеркало загрузки GitHub: auto, direct, https://gh-proxy.com/ и др.")
 	fs.StringVar(&opts.Version, "version", defaultCfg.TachyonVersion, "Версия Tachyon: latest (стабильный), beta (ветка 2.0) или тег релиза (например 1.8.2, v2.0.0-beta.7)")
+	fs.StringVar(&opts.Edition, "edition", defaultCfg.SelectedEdition, "Редакция Tachyon: full (полная) или light (клиентская без серверных модулей)")
+	fs.BoolVar(&opts.Light, "light", false, "Установить облегчённую клиентскую редакцию (эквивалент -edition light)")
 	fs.BoolVar(&opts.InstallI18n, "i18n", defaultCfg.InstallI18n, "Установить русскую локализацию LuCI")
 	fs.BoolVar(&opts.InstallZRAM, "zram", defaultCfg.InstallZRAM, "Включить zRAM-swap (сжатый SWAP в ОЗУ)")
 	fs.StringVar(&opts.Subscription, "sub", "", "Ссылка на подписку (HTTPS, vless:// или base64)")
@@ -141,6 +145,10 @@ func ParseFlags(args []string, defaultCfg *appconfig.Config, appVersion string) 
 	if opts.SwitchEngine != "" {
 		opts.SwitchEngine = string(dlpkg.NormalizeEngine(opts.SwitchEngine))
 	}
+	if opts.Light {
+		opts.Edition = dlpkg.EditionLight
+	}
+	opts.Edition = dlpkg.NormalizeEdition(opts.Edition)
 
 	return opts, nil
 }
@@ -908,7 +916,7 @@ func runHeadlessInstall(client *gossh.Client, isAPK bool, opts *Options) int {
 	}
 	defer staging.Cleanup()
 
-	fmt.Printf("→ Получение информации о релизе Tachyon (%s)...\n", opts.Version)
+	fmt.Printf("→ Получение информации о релизе Tachyon (%s, редакция: %s)...\n", opts.Version, opts.Edition)
 	rel, err := dlpkg.FetchTachyonReleaseByTag(context.Background(), dlClient, opts.Version)
 	if err != nil {
 		fmt.Printf("[✗] Ошибка запроса релиза Tachyon: %v\n", err)
@@ -916,7 +924,7 @@ func runHeadlessInstall(client *gossh.Client, isAPK bool, opts *Options) int {
 	}
 	fmt.Printf("[✓] Релиз: %s\n", rel.TagName)
 
-	assets, err := dlpkg.ResolveTachyonAssetsForArch(rel, isAPK, opts.InstallI18n, distribArch, detectedArch)
+	assets, err := dlpkg.ResolveTachyonAssetsForArchAndEdition(rel, isAPK, opts.InstallI18n, distribArch, detectedArch, opts.Edition)
 	if err != nil {
 		fmt.Printf("[✗] Ошибка разрешения файлов Tachyon: %v\n", err)
 		return 1
@@ -932,8 +940,8 @@ func runHeadlessInstall(client *gossh.Client, isAPK bool, opts *Options) int {
 	}
 
 	if opts.Engine != "skip" && opts.Engine != "" {
-		fmt.Printf("→ Поиск и скачивание пакетов ядра (%s)...\n", opts.Engine)
-		engAssets, err := dlpkg.ResolveEngineAssets(context.Background(), dlClient, dlpkg.EngineType(opts.Engine), distribArch, detectedArch, isAPK)
+		fmt.Printf("→ Поиск и скачивание пакетов ядра (%s, редакция: %s)...\n", opts.Engine, opts.Edition)
+		engAssets, err := dlpkg.ResolveEngineAssetsForEdition(context.Background(), dlClient, dlpkg.EngineType(opts.Engine), distribArch, detectedArch, isAPK, opts.Edition)
 		if err == nil && len(engAssets) > 0 {
 			for _, ea := range engAssets {
 				if ea == nil || ea.URL == "" {

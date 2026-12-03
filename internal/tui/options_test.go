@@ -323,3 +323,33 @@ func TestSetReleaseChannels_WithBeta(t *testing.T) {
 		t.Errorf("expected Preselect('beta') -> TachyonVersion='beta', got %q", got)
 	}
 }
+
+func TestOptionsSelector_EditionToggle(t *testing.T) {
+	opt := NewOptionsSelector(ProfileData{RAMTotal: 512, RAMFree: 300})
+	if got := opt.GetInstallOptions().SelectedEdition; got != "full" {
+		t.Fatalf("expected default SelectedEdition='full', got %q", got)
+	}
+
+	opt.PreselectEdition("light")
+	if got := opt.GetInstallOptions().SelectedEdition; got != "light" {
+		t.Fatalf("expected PreselectEdition('light') -> SelectedEdition='light', got %q", got)
+	}
+
+	// Navigating up from SectionBtnInstall should land on SectionLang langCursor=2 (Light edition toggle)
+	input := opt.InputHandler()
+	opt.activeSection = SectionBtnInstall
+	input(tcell.NewEventKey(tcell.KeyUp, 0, tcell.ModNone), func(p tview.Primitive) {})
+	if opt.activeSection != SectionLang || opt.langCursor != 2 {
+		t.Fatalf("expected KeyUp from BtnInstall to land on SectionLang cursor=2, got section=%d cursor=%d", opt.activeSection, opt.langCursor)
+	}
+
+	// Space toggles Light -> Full and Enter toggles Full -> Light
+	input(tcell.NewEventKey(tcell.KeyRune, ' ', tcell.ModNone), func(p tview.Primitive) {})
+	if got := opt.GetInstallOptions().SelectedEdition; got != "full" {
+		t.Errorf("expected Space to toggle edition to 'full', got %q", got)
+	}
+	input(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), func(p tview.Primitive) {})
+	if got := opt.GetInstallOptions().SelectedEdition; got != "light" {
+		t.Errorf("expected Enter to toggle edition to 'light', got %q", got)
+	}
+}

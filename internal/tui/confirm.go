@@ -36,12 +36,17 @@ func confirmText(routerIP string, profile ProfileData, opts InstallOptions) stri
 	if opts.InstallI18n {
 		lang = "да, русский языковой пакет LuCI"
 	}
+	editionLabel := "full (полная)"
+	if opts.SelectedEdition == "light" {
+		editionLabel = "light (клиентская без серверных модулей)"
+	}
 	var b strings.Builder
 	b.WriteString("\n")
 	fmt.Fprintf(&b, "  %sРоутер:%s          %s%s%s  %s(%s)%s\n", TagMuted, TagReset, TagTextBold, tview.Escape(routerIP), TagReset, TagMuted, tview.Escape(profile.Model), TagReset)
 	fmt.Fprintf(&b, "  %sСистема:%s         %sOpenWrt %s, %s%s\n", TagMuted, TagReset, TagText, tview.Escape(profile.Version), tview.Escape(profile.Arch), TagReset)
 	fmt.Fprintf(&b, "  %sЯдро прокси:%s     %s%s%s\n", TagMuted, TagReset, TagCyanBold, engineLabel(opts.SelectedEngine), TagReset)
 	fmt.Fprintf(&b, "  %sВерсия Tachyon:%s  %s%s%s\n", TagMuted, TagReset, TagVioletBold, tview.Escape(opts.TachyonVersion), TagReset)
+	fmt.Fprintf(&b, "  %sРедакция:%s        %s%s%s\n", TagMuted, TagReset, TagSubText, editionLabel, TagReset)
 	fmt.Fprintf(&b, "  %sЗеркало:%s         %s%s%s\n", TagMuted, TagReset, TagSubText, tview.Escape(mirrorLabel(opts.SelectedMirror)), TagReset)
 	fmt.Fprintf(&b, "  %sРусский LuCI:%s    %s%s%s\n", TagMuted, TagReset, TagSubText, lang, TagReset)
 	b.WriteString(fmt.Sprintf("\n  %sЧто произойдёт:%s\n", TagCyanBold, TagReset))
