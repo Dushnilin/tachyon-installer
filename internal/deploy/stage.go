@@ -9,6 +9,19 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
+const (
+	stageDir = "/tmp/tachyon-install"
+
+	// DetectTachyonV2ShellSnippet detects a Tachyon 2.0 single-bundle package in STAGE_DIR
+	// (tachyon-<arch>-v*.apk or .ipk without a separate luci-app-tachyon* package).
+	DetectTachyonV2ShellSnippet = `IS_TACHYON_V2=0
+if ! ls "$STAGE_DIR"/luci-app-tachyon* >/dev/null 2>&1 && \
+   { ls "$STAGE_DIR"/tachyon-*-v*.apk >/dev/null 2>&1 || \
+     ls "$STAGE_DIR"/tachyon-*-v*.ipk >/dev/null 2>&1; }; then
+    IS_TACHYON_V2=1
+fi`
+)
+
 // StagingArea manages a temporary local directory for storing packages before upload.
 type StagingArea struct {
 	Dir string
@@ -112,11 +125,9 @@ else
     PKG_MGR="opkg"
 fi
 
-# Detect Tachyon 2.0 single-bundle package in staging (/tmp/tachyon-install/tachyon-<arch>-v*.apk|ipk)
-IS_TACHYON_V2=0
-if ! ls /tmp/tachyon-install/luci-app-tachyon* >/dev/null 2>&1 && ls /tmp/tachyon-install/tachyon-*-v*.apk /tmp/tachyon-install/tachyon-*-v*.ipk >/dev/null 2>&1; then
-    IS_TACHYON_V2=1
-fi
+# Detect Tachyon 2.0 single-bundle package in staging (` + stageDir + `/tachyon-<arch>-v*.apk|ipk)
+STAGE_DIR="` + stageDir + `"
+` + DetectTachyonV2ShellSnippet + `
 
 # OpenWrt 25.12+: release ip-tiny conflict so ip-full can install cleanly
 if [ "$PKG_MGR" = "apk" ]; then
@@ -338,8 +349,8 @@ if [ "$IS_TACHYON_V2" -eq 1 ]; then
     mkdir -p /etc/tachyon /etc/tachyon-core /tmp/dnsmasq.d 2>/dev/null || true
 elif [ "$ENGINE" != "skip" ]; then
     echo "==> [3/5] Настройка активного ядра в UCI (tachyon-core)..."
-    uci -q set tachyon.settings.engine="tachyon-core"
-    uci -q set tachyon.settings.subscription_engine="core"
+    uci -q set tachyon.settings.engine="tachyon-core" || true
+    uci -q set tachyon.settings.subscription_engine="core" || true
     uci commit tachyon 2>/dev/null || true
 fi
 

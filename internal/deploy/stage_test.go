@@ -2,6 +2,8 @@ package deploy_test
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -109,3 +111,79 @@ func TestGenerateUninstallScript(t *testing.T) {
 	}
 }
 
+func TestGenerateRunnerScript_TachyonV2DetectionAndUCISafe(t *testing.T) {
+	script := deploy.GenerateRunnerScript("tachyon-core", true)
+
+	if !strings.Contains(script, `STAGE_DIR="/tmp/tachyon-install"`) {
+		t.Errorf("expected STAGE_DIR definition in runner script")
+	}
+	if !strings.Contains(script, deploy.DetectTachyonV2ShellSnippet) {
+		t.Errorf("expected DetectTachyonV2ShellSnippet in runner script")
+	}
+	if strings.Contains(script, "ls /tmp/tachyon-install/tachyon-*-v*.apk /tmp/tachyon-install/tachyon-*-v*.ipk") {
+		t.Errorf("runner script must not combine .apk and .ipk globs in a single ls invocation")
+	}
+	if !strings.Contains(script, `uci -q set tachyon.settings.engine="tachyon-core" || true`) {
+		t.Errorf("expected uci -q set tachyon.settings.engine to be guarded with || true")
+	}
+	if !strings.Contains(script, `uci -q set tachyon.settings.subscription_engine="core" || true`) {
+		t.Errorf("expected uci -q set tachyon.settings.subscription_engine to be guarded with || true")
+	}
+}
+
+func TestDetectTachyonV2ShellSnippet(t *testing.T) {
+	shPath, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not found in PATH")
+	}
+
+	cases := []struct {
+		name  string
+		files []string
+		want  string
+	}{
+		{
+			name:  "apk_only_v2",
+			files: []string{"tachyon-aarch64-v2.0.0.apk"},
+			want:  "1",
+		},
+		{
+			name:  "ipk_only_v2",
+			files: []string{"tachyon-aarch64-v2.0.0.ipk"},
+			want:  "1",
+		},
+		{
+			name:  "v1_with_luci_app",
+			files: []string{"luci-app-tachyon_1.8.9.ipk", "tachyon-aarch64-v1.8.9.ipk"},
+			want:  "0",
+		},
+		{
+			name:  "empty_dir",
+			files: nil,
+			want:  "0",
+		},
+	}
+
+	script := "set -e\n" + deploy.DetectTachyonV2ShellSnippet + "\nprintf '%s' \"$IS_TACHYON_V2\"\n"
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, f := range tc.files {
+				if err := os.WriteFile(filepath.Join(dir, f), nil, 0644); err != nil {
+					t.Fatalf("create fixture %s: %v", f, err)
+				}
+			}
+
+			cmd := exec.Command(shPath, "-c", script)
+			cmd.Env = append(os.Environ(), "STAGE_DIR="+filepath.ToSlash(dir))
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("sh execution failed: %v (output: %q)", err, string(out))
+			}
+			if got := string(out); got != tc.want {
+				t.Errorf("IS_TACHYON_V2 = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
