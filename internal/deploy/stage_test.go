@@ -207,4 +207,161 @@ func TestGenerateRunnerScriptWithEdition_LightAndFull(t *testing.T) {
 	if !strings.Contains(fullScript, `EDITION="full"`) {
 		t.Errorf("expected unknown edition to normalize to EDITION=\"full\"")
 	}
+	if !strings.Contains(lightScript, "TACHYON_WORKERS=1") || !strings.Contains(fullScript, "TACHYON_WORKERS=1") {
+		t.Errorf("expected ConfigureWorkersEnvSnippet in runner scripts")
+	}
+}
+
+func TestConfigureWorkersEnvSnippet(t *testing.T) {
+	shPath, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not found in PATH")
+	}
+
+	procdInit := "#!/bin/sh /etc/rc.common\nstart_service() {\n\tprocd_open_instance\n\tprocd_set_param command /usr/bin/tachyon-core run\n\tprocd_close_instance\n}\n"
+	plainInit := "#!/bin/sh /etc/rc.common\nstart_service() {\n\t/usr/bin/tachyon-core run &\n}\n"
+
+	cases := []struct {
+		name         string
+		edition      string
+		meminfo      string
+		cpuinfo      string
+		preEnv       string
+		preInitProcd string
+		wantWorkers  bool
+	}{
+		{
+			name:         "light_edition_high_ram_multi_cpu",
+			edition:      "light",
+			meminfo:      "MemTotal:         524288 kB\n",
+			cpuinfo:      "processor\t: 0\nprocessor\t: 1\nprocessor\t: 2\nprocessor\t: 3\n",
+			preInitProcd: procdInit,
+			wantWorkers:  true,
+		},
+		{
+			name:         "full_edition_64mib_ram",
+			edition:      "full",
+			meminfo:      "MemTotal:          61440 kB\n",
+			cpuinfo:      "processor\t: 0\nprocessor\t: 1\n",
+			preInitProcd: procdInit,
+			wantWorkers:  true,
+		},
+		{
+			name:         "full_edition_1_cpu",
+			edition:      "full",
+			meminfo:      "MemTotal:         262144 kB\n",
+			cpuinfo:      "processor\t: 0\n",
+			preInitProcd: procdInit,
+			wantWorkers:  true,
+		},
+		{
+			name:         "full_edition_high_ram_multi_cpu_cleans_stale",
+			edition:      "full",
+			meminfo:      "MemTotal:         524288 kB\n",
+			cpuinfo:      "processor\t: 0\nprocessor\t: 1\n",
+			preEnv:       "TACHYON_WORKERS=1\n",
+			preInitProcd: strings.Replace(procdInit, "run\n", "run\n\tprocd_append_param env TACHYON_WORKERS=1 # tachyon-installer-workers\n", 1),
+			wantWorkers:  false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			etcDir := filepath.Join(root, "etc")
+			initDir := filepath.Join(root, "init.d")
+			if err := os.MkdirAll(etcDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(initDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			memFile := filepath.Join(root, "meminfo")
+			cpuFile := filepath.Join(root, "cpuinfo")
+			if err := os.WriteFile(memFile, []byte(tc.meminfo), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(cpuFile, []byte(tc.cpuinfo), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.preEnv != "" {
+				if err := os.WriteFile(filepath.Join(etcDir, "tachyon-core.env"), []byte(tc.preEnv), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(initDir, "tachyon-core"), []byte(tc.preInitProcd), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(initDir, "tachyon"), []byte(plainInit), 0755); err != nil {
+				t.Fatal(err)
+			}
+
+			runSnippet := func() {
+				script := "set -e\n_core_ed_val=" + tc.edition + "\n" + deploy.ConfigureWorkersEnvSnippet + "\n"
+				cmd := exec.Command(shPath, "-c", script)
+				cmd.Env = append(os.Environ(),
+					"TACHYON_ETC_DIR="+filepath.ToSlash(etcDir),
+					"TACHYON_INIT_DIR="+filepath.ToSlash(initDir),
+					"TACHYON_MEMINFO="+filepath.ToSlash(memFile),
+					"TACHYON_CPUINFO="+filepath.ToSlash(cpuFile),
+				)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("sh execution failed: %v\noutput:\n%s", err, string(out))
+				}
+			}
+
+			runSnippet()
+			// Re-run to verify idempotency.
+			runSnippet()
+
+			envBytes, envErr := os.ReadFile(filepath.Join(etcDir, "tachyon-core.env"))
+			coreInitBytes, _ := os.ReadFile(filepath.Join(initDir, "tachyon-core"))
+			svcInitBytes, _ := os.ReadFile(filepath.Join(initDir, "tachyon"))
+
+			if tc.wantWorkers {
+				if envErr != nil || strings.Count(string(envBytes), "TACHYON_WORKERS=1") != 1 {
+					t.Errorf("expected single TACHYON_WORKERS=1 in tachyon-core.env, got err=%v content=%q", envErr, string(envBytes))
+				}
+				if strings.Count(string(coreInitBytes), "procd_append_param env TACHYON_WORKERS=1") != 1 {
+					t.Errorf("expected single procd_append_param env in tachyon-core init, got:\n%s", string(coreInitBytes))
+				}
+				if strings.Count(string(svcInitBytes), "export TACHYON_WORKERS=1") != 1 {
+					t.Errorf("expected single export TACHYON_WORKERS=1 in tachyon init, got:\n%s", string(svcInitBytes))
+				}
+			} else {
+				if envErr == nil && strings.Contains(string(envBytes), "TACHYON_WORKERS=1") {
+					t.Errorf("expected stale TACHYON_WORKERS=1 removed from env, got %q", string(envBytes))
+				}
+				if strings.Contains(string(coreInitBytes), "TACHYON_WORKERS") {
+					t.Errorf("expected stale TACHYON_WORKERS removed from tachyon-core init, got:\n%s", string(coreInitBytes))
+				}
+			}
+		})
+	}
+}
+
+func TestGeneratedScriptsShellSyntax(t *testing.T) {
+	shPath, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not found in PATH")
+	}
+
+	scripts := map[string]string{
+		"runner_light_apk":  deploy.GenerateRunnerScriptWithEdition("tachyon-core", "light", true, true),
+		"runner_full_opkg":  deploy.GenerateRunnerScriptWithEdition("tachyon-core", "full", false, false),
+		"uninstall_apk":     deploy.GenerateUninstallScript(true),
+		"uninstall_opkg":    deploy.GenerateUninstallScript(false),
+	}
+	for name, body := range scripts {
+		t.Run(name, func(t *testing.T) {
+			f := filepath.Join(t.TempDir(), name+".sh")
+			if err := os.WriteFile(f, []byte(body), 0644); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(shPath, "-n", f)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("sh -n failed for %s: %v\n%s", name, err, string(out))
+			}
+		})
+	}
 }

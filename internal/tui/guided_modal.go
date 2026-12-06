@@ -435,6 +435,10 @@ func ShowGuidedSetupModal(ctx *AppContext, returnPage string) {
 								resSB.WriteString(fmt.Sprintf("  • [#38bdf8]DPI-стратегия:[-]      [#4cc38a]%s[-]\n",
 									res.StrategyName))
 							}
+							if res.RecommendedNode != "" {
+								resSB.WriteString(fmt.Sprintf("  • [#38bdf8]Оптимальный узел:[-]   [#4cc38a]%s[-] ([#ededed]%d мс, доступно %d/%d[-])\n",
+									res.RecommendedNode, res.RecommendedNodeLatencyMs, res.LiveNodes, res.TotalNodes))
+							}
 							if res.NetworkTuned {
 								resSB.WriteString(fmt.Sprintf("  • [#38bdf8]Сетевой стек:[-]       [#4cc38a]TCP BBR + сокеты %s + conntrack %s[-]\n",
 									res.TuneReport.Buffers, res.TuneReport.Conntrack))

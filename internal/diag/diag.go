@@ -2,6 +2,7 @@
 package diag
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -102,6 +103,7 @@ func RunRouter(run Exec, progress ProgressFn) []Result {
 	if installed.Status != Fail {
 		emit(checkService(run))
 		emit(checkEngines(run))
+		emit(checkRealityAndRouteTLS(run))
 		emit(checkQuarantine(run))
 		emit(checkLogs(run))
 	}
@@ -337,9 +339,57 @@ func checkInternet(run Exec) Result {
 	return r
 }
 
+type probeTLSJSON struct {
+	OK          bool    `json:"ok"`
+	Target      string  `json:"target"`
+	ConnectHost string  `json:"connect_host"`
+	Port        int     `json:"port"`
+	SNI         string  `json:"sni"`
+	Fingerprint string  `json:"fingerprint"`
+	TCPMs       int64   `json:"tcp_ms"`
+	TLSMs       int64   `json:"tls_ms"`
+	TotalMs     int64   `json:"total_ms"`
+	TLSVersion  *string `json:"tls_version"`
+	ALPN        *string `json:"alpn"`
+	HTTPStatus  *int    `json:"http_status"`
+	Error       *string `json:"error"`
+}
+
+func parseProbeTLSJSON(raw string) (*probeTLSJSON, bool) {
+	start := strings.Index(raw, "{")
+	end := strings.LastIndex(raw, "}")
+	if start < 0 || end <= start {
+		return nil, false
+	}
+	var rep probeTLSJSON
+	if err := json.Unmarshal([]byte(raw[start:end+1]), &rep); err != nil {
+		return nil, false
+	}
+	return &rep, true
+}
+
 func checkGitHub(run Exec) Result {
 	r := Result{ID: "github", Title: "GitHub с роутера"}
-	out, _ := run(`if command -v curl >/dev/null 2>&1; then curl -sI -m 5 https://github.com >/dev/null 2>&1 && echo OK || echo FAIL; else wget -q -T 5 -O /dev/null --spider https://github.com 2>/dev/null && echo OK || echo FAIL; fi`)
+	out, _ := run(`if command -v tachyon-core >/dev/null 2>&1; then _pt=$(tachyon-core probe-tls github.com --sni github.com --fingerprint chrome --http-get / --timeout-ms 5000 --format json 2>/dev/null | tr -d '\r\n' || true); case "$_pt" in *'"ok"'*) printf '%s\n' "$_pt"; exit 0;; esac; fi; if command -v curl >/dev/null 2>&1; then curl -sI -m 5 https://github.com >/dev/null 2>&1 && echo OK || echo FAIL; else wget -q -T 5 -O /dev/null --spider https://github.com 2>/dev/null && echo OK || echo FAIL; fi`)
+	if rep, ok := parseProbeTLSJSON(out); ok {
+		if rep.OK {
+			ver := "TLS"
+			if rep.TLSVersion != nil && *rep.TLSVersion != "" {
+				ver = *rep.TLSVersion
+			}
+			r.Status = OK
+			r.Detail = fmt.Sprintf("github.com доступен (%s, %d мс, fp=%s)", ver, rep.TotalMs, orDash(rep.Fingerprint))
+			return r
+		}
+		errMsg := "сбой TLS-зонда"
+		if rep.Error != nil && *rep.Error != "" {
+			errMsg = *rep.Error
+		}
+		r.Status = Info
+		r.Detail = fmt.Sprintf("github.com недоступен (%s)", errMsg)
+		r.Hint = "Это ожидаемо при сетевых ограничениях на маршруте. Установщик скачивает файлы на ПК."
+		return r
+	}
 	if strings.Contains(out, "OK") {
 		r.Status, r.Detail = OK, "github.com доступен"
 	} else {
@@ -347,6 +397,144 @@ func checkGitHub(run Exec) Result {
 		r.Detail = "github.com напрямую недоступен"
 		r.Hint = "Это ожидаемо при сетевых ограничениях на маршруте. Установщик скачивает файлы на ПК."
 	}
+	return r
+}
+
+func checkRealityAndRouteTLS(run Exec) Result {
+	r := Result{ID: "tls_probe", Title: "TLS-зонд (REALITY / маршрут)"}
+	cfgOut, _ := run(`for _f in /var/run/tachyon/config.json /etc/tachyon-core/config.json /tmp/tachyon-core/config.json; do [ -s "$_f" ] && { cat "$_f" 2>/dev/null; break; }; done`)
+	cfgStart := strings.Index(cfgOut, "{")
+	cfgEnd := strings.LastIndex(cfgOut, "}")
+	if cfgStart < 0 || cfgEnd <= cfgStart {
+		r.Status = Info
+		r.Detail = "активная JSON-конфигурация не найдена (пропущено)"
+		return r
+	}
+
+	var parsedCfg struct {
+		Route struct {
+			DefaultMark any `json:"default_mark"`
+		} `json:"route"`
+		Outbounds []struct {
+			Tag         string `json:"tag"`
+			Type        string `json:"type"`
+			Server      string `json:"server"`
+			ServerPort  int    `json:"server_port"`
+			RoutingMark any    `json:"routing_mark"`
+			TLS         *struct {
+				Enabled    bool   `json:"enabled"`
+				ServerName string `json:"server_name"`
+				UTLS       *struct {
+					Fingerprint string `json:"fingerprint"`
+				} `json:"utls"`
+				Reality *struct {
+					Enabled bool `json:"enabled"`
+				} `json:"reality"`
+			} `json:"tls"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal([]byte(cfgOut[cfgStart:cfgEnd+1]), &parsedCfg); err != nil {
+		r.Status = Info
+		r.Detail = "не удалось разобрать конфигурацию ядра для TLS-зонда"
+		return r
+	}
+
+	markToStr := func(v any) string {
+		switch x := v.(type) {
+		case string:
+			return strings.TrimSpace(x)
+		case float64:
+			if x > 0 {
+				return strconv.FormatInt(int64(x), 10)
+			}
+		}
+		return ""
+	}
+	defaultMark := markToStr(parsedCfg.Route.DefaultMark)
+
+	var targetHost, sni, fp, mark, tag string
+	var targetPort int
+	var isReality bool
+	for _, ob := range parsedCfg.Outbounds {
+		if ob.Server == "" || ob.TLS == nil || !ob.TLS.Enabled {
+			continue
+		}
+		targetHost = ob.Server
+		targetPort = ob.ServerPort
+		if targetPort <= 0 {
+			targetPort = 443
+		}
+		sni = strings.TrimSpace(ob.TLS.ServerName)
+		if sni == "" {
+			sni = targetHost
+		}
+		fp = "chrome"
+		if ob.TLS.UTLS != nil && strings.TrimSpace(ob.TLS.UTLS.Fingerprint) != "" {
+			fp = strings.TrimSpace(ob.TLS.UTLS.Fingerprint)
+		}
+		mark = markToStr(ob.RoutingMark)
+		if mark == "" {
+			mark = defaultMark
+		}
+		tag = ob.Tag
+		isReality = ob.TLS.Reality != nil && ob.TLS.Reality.Enabled
+		if isReality {
+			break
+		}
+	}
+
+	if targetHost == "" {
+		r.Status = Info
+		r.Detail = "активных REALITY/TLS-узлов в конфигурации не найдено"
+		return r
+	}
+
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+	endpoint := net.JoinHostPort(targetHost, strconv.Itoa(targetPort))
+	args := []string{
+		"tachyon-core", "probe-tls", quote(endpoint),
+		"--sni", quote(sni),
+		"--fingerprint", quote(fp),
+		"--timeout-ms", "4000",
+		"--format", "json",
+	}
+	if !isReality {
+		args = append(args, "--http-get", "/")
+	}
+	if mark != "" {
+		args = append(args, "--routing-mark", quote(mark))
+	}
+	probeCmd := strings.Join(args, " ") + " 2>/dev/null || true"
+	probeOut, _ := run(probeCmd)
+	rep, ok := parseProbeTLSJSON(probeOut)
+	if !ok {
+		r.Status = Info
+		r.Detail = fmt.Sprintf("probe-tls недоступен для %s (узел %s)", endpoint, orDash(tag))
+		return r
+	}
+
+	kind := "TLS"
+	if isReality {
+		kind = "REALITY"
+	}
+	if rep.OK {
+		ver := "TLS"
+		if rep.TLSVersion != nil && *rep.TLSVersion != "" {
+			ver = *rep.TLSVersion
+		}
+		r.Status = OK
+		r.Detail = fmt.Sprintf("%s %s (%s, sni=%s, fp=%s, %s, tcp=%dмс, tls=%dмс)",
+			kind, endpoint, orDash(tag), rep.SNI, rep.Fingerprint, ver, rep.TCPMs, rep.TLSMs)
+		return r
+	}
+
+	errMsg := "рукопожатие не удалось"
+	if rep.Error != nil && *rep.Error != "" {
+		errMsg = *rep.Error
+	}
+	r.Status = Warn
+	r.Detail = fmt.Sprintf("%s %s (%s, sni=%s, fp=%s): %s", kind, endpoint, orDash(tag), rep.SNI, rep.Fingerprint, errMsg)
+	r.Hint = "Проверьте SNI, uTLS fingerprint, системное время и доступность порта узла."
 	return r
 }
 

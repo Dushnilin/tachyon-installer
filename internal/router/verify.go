@@ -130,6 +130,19 @@ echo "DNS_FAILED"`
 
 func verifyConnectivity(client *gossh.Client, execFn sshutil.ExecFunc, onRetry func(attempt int)) bool {
 	connCmd := `
+if command -v tachyon-core >/dev/null 2>&1; then
+    _pt=$(tachyon-core probe-tls cp.cloudflare.com --sni cp.cloudflare.com --fingerprint chrome --http-get /generate_204 --timeout-ms 4000 --format json 2>/dev/null | tr -d '\r\n' || true)
+    case "$_pt" in
+        *'"ok":true'*|*'"ok": true'*)
+            echo "OK"
+            exit 0
+            ;;
+        *'"ok":false'*|*'"ok": false'*)
+            echo "FAILED"
+            exit 0
+            ;;
+    esac
+fi
 if command -v curl >/dev/null 2>&1; then
     curl -fsI --connect-timeout 4 http://cp.cloudflare.com/generate_204 >/dev/null 2>&1 && echo "OK" || echo "FAILED"
 else

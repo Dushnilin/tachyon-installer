@@ -236,27 +236,61 @@ func Run(opts *Options) int {
 
 	// 4. Test Subscription Nodes (Ping & Benchmark)
 	if opts.TestSub != "" {
-		fmt.Println("→ Анализ и тестирование задержки узлов подписки...")
-		nodes, err := routerpkg.ResolveNodesFromInput(context.Background(), opts.TestSub)
+		fmt.Println("→ Анализ и тестирование узлов подписки...")
+		var (
+			routerClient *gossh.Client
+			execCmd      func(*gossh.Client, string) (string, error)
+		)
+		if opts.Password != "" || opts.KeyPath != "" {
+			if opts.KeyPath != "" {
+				sshpkg.PrivateKeyPath = opts.KeyPath
+			}
+			if c, connErr := sshpkg.Connect(opts.RouterIP, opts.SSHPort, opts.Username, opts.Password); connErr == nil {
+				routerClient = c
+				defer c.Close()
+				execCmd = func(cl *gossh.Client, cmd string) (string, error) {
+					sess, sErr := cl.NewSession()
+					if sErr != nil {
+						return "", sErr
+					}
+					defer sess.Close()
+					out, sErr := sess.CombinedOutput(cmd)
+					return string(out), sErr
+				}
+			}
+		}
+
+		coreRep, results, err := routerpkg.BenchmarkSubscriptionOnRouter(context.Background(), routerClient, execCmd, opts.TestSub, 3*time.Second)
 		if err != nil {
-			fmt.Printf("[✗] Ошибка разбора подписки: %v\n", err)
+			fmt.Printf("[✗] Ошибка тестирования подписки: %v\n", err)
 			return 1
 		}
-		if len(nodes) == 0 {
+		if len(results) == 0 {
 			fmt.Println("[✗] В подписке не найдено поддерживаемых узлов")
 			return 1
 		}
-		fmt.Printf("[✓] Найдено узлов: %d. Запуск TCP handshake пинга...\n\n", len(nodes))
-		results := routerpkg.BenchmarkNodes(context.Background(), nodes, 3*time.Second)
+		if coreRep != nil {
+			fmt.Printf("[✓] Встроенный бенчмарк ядра: всего %d, живо %d\n", coreRep.TotalNodes, coreRep.LiveNodes)
+			if coreRep.RecommendedPrimary != nil && *coreRep.RecommendedPrimary != "" {
+				fmt.Printf("[✓] Рекомендуемый узел: %s\n", *coreRep.RecommendedPrimary)
+			}
+			fmt.Println()
+		} else {
+			fmt.Printf("[✓] Найдено узлов: %d. Запуск TCP handshake пинга...\n\n", len(results))
+		}
 
-		fmt.Printf(" %-4s | %-28s | %-8s | %-24s | %s\n", "#", "Имя узла", "Протокол", "Хост:Порт", "Пинг / Статус")
-		fmt.Println(strings.Repeat("-", 82))
+		fmt.Printf(" %-4s | %-28s | %-8s | %-24s | %-12s | %s\n", "#", "Имя узла", "Протокол", "Хост:Порт", "Пинг / Статус", "Профиль")
+		fmt.Println(strings.Repeat("-", 96))
 		for i, r := range results {
 			status := fmt.Sprintf("%d ms", r.LatencyMs)
 			if !r.Success {
 				status = "TIMEOUT / FAIL"
 			}
-			fmt.Printf(" [%2d] | %-28.28s | %-8s | %-24.24s | %s\n", i+1, r.Name, r.Protocol, fmt.Sprintf("%s:%d", r.Host, r.Port), status)
+			fit := "-"
+			if r.HwFit != "" {
+				fit = r.HwFit
+			}
+			fmt.Printf(" [%2d] | %-28.28s | %-8s | %-24.24s | %-14s | %s\n", i+1, r.Name, r.Protocol, fmt.Sprintf("%s:%d", r.Host, r.Port), status, fit)
 		}
 		return 0
 	}
@@ -743,6 +777,9 @@ func Run(opts *Options) int {
 		fmt.Printf("  • DNS: %s (Задержка: %d мс) [✓]\n", res.DNSName, res.DNSLatencyMs)
 		if res.StrategyApplied {
 			fmt.Printf("  • DPI-стратегия: %s [✓]\n", res.StrategyName)
+		}
+		if res.RecommendedNode != "" {
+			fmt.Printf("  • Оптимальный узел: %s (%d мс, доступно %d/%d) [✓]\n", res.RecommendedNode, res.RecommendedNodeLatencyMs, res.LiveNodes, res.TotalNodes)
 		}
 		if res.NetworkTuned {
 			fmt.Println("  • Сетевой стек: TCP BBR + адаптивные буферы + отключение flow offloading [✓]")

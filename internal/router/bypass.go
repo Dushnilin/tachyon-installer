@@ -99,6 +99,17 @@ echo "$out" | grep -iE 'Address|Адрес' | tail -n 1 | awk '{print $NF}'
 probe_site() {
     name="$1"
     url="$2"
+    host="$3"
+    path="${4:-/}"
+    if command -v tachyon-core >/dev/null 2>&1; then
+        _pt=$(tachyon-core probe-tls "$host" --sni "$host" --fingerprint chrome --http-get "$path" --timeout-ms 5000 --format json 2>/dev/null | tr -d '\r\n' || true)
+        case "$_pt" in
+            *'"ok"'*)
+                echo "PROBE_TLS:$name $_pt"
+                return 0
+                ;;
+        esac
+    fi
     if command -v curl >/dev/null 2>&1; then
         res=$(curl -m 5 -s -L -o /dev/null -w "%{http_code} %{time_total}" "$url" 2>/dev/null || echo "000 0")
     else
@@ -111,10 +122,10 @@ probe_site() {
     echo "PROBE:$name $res"
 }
 
-probe_site "YouTube"  "https://www.youtube.com" &
-probe_site "Discord"  "https://discord.com" &
-probe_site "Telegram" "https://api.telegram.org" &
-probe_site "GitHub"   "https://raw.githubusercontent.com" &
+probe_site "YouTube"  "https://www.youtube.com" "www.youtube.com" "/" &
+probe_site "Discord"  "https://discord.com" "discord.com" "/" &
+probe_site "Telegram" "https://api.telegram.org" "api.telegram.org" "/" &
+probe_site "GitHub"   "https://raw.githubusercontent.com" "raw.githubusercontent.com" "/" &
 wait
 
 # GeoIP resolution
@@ -142,6 +153,34 @@ fi
 		if inGeo {
 			if l != "" {
 				geoLines = append(geoLines, l)
+			}
+			continue
+		}
+
+		if strings.HasPrefix(l, "PROBE_TLS:") {
+			raw := strings.TrimPrefix(l, "PROBE_TLS:")
+			parts := strings.SplitN(raw, " ", 2)
+			if len(parts) == 2 {
+				name := strings.TrimSpace(parts[0])
+				if ptRep, err := ParseProbeTLSReport(parts[1]); err == nil {
+					statusCode, success := probeTLSStatusCode(ptRep)
+					latMs := ptRep.TotalMs
+					if latMs == 0 && ptRep.TLSMs > 0 {
+						latMs = ptRep.TLSMs
+					}
+					probe := TargetProbe{
+						Name:       name,
+						HTTPStatus: statusCode,
+						LatencyMs:  latMs,
+						Success:    success,
+					}
+					report.Probes = append(report.Probes, probe)
+					if name == "YouTube" {
+						report.HTTPStatus = statusCode
+						report.LatencyMs = latMs
+						report.Success = success
+					}
+				}
 			}
 			continue
 		}

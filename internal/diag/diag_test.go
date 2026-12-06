@@ -181,3 +181,32 @@ func TestExportToFile(t *testing.T) {
 		t.Errorf("unexpected file content: %s", str)
 	}
 }
+
+func TestCheckGitHubAndRealityTLSProbeJSON(t *testing.T) {
+	f := healthy()
+	f.rules[8].out = `{"ok":true,"target":"github.com","connect_host":"github.com","port":443,"sni":"github.com","fingerprint":"chrome","tcp_ms":11,"tls_ms":24,"total_ms":35,"tls_version":"TLSv1.3","http_status":200}`
+	f.on("/var/run/tachyon/config.json", `{"route":{"default_mark":"0x04000000"},"outbounds":[{"tag":"reality-eu","type":"vless","server":"198.51.100.10","server_port":443,"tls":{"enabled":true,"server_name":"dl.google.com","utls":{"enabled":true,"fingerprint":"firefox"},"reality":{"enabled":true}}}]}`).
+		on("probe-tls '198.51.100.10:443'", `{"ok":true,"target":"198.51.100.10","connect_host":"198.51.100.10","port":443,"sni":"dl.google.com","fingerprint":"firefox","tcp_ms":18,"tls_ms":42,"total_ms":60,"tls_version":"TLSv1.3"}`)
+
+	rs := RunRouter(f.run, nil)
+	gh := find(t, rs, "github")
+	if gh.Status != OK || !strings.Contains(gh.Detail, "TLSv1.3") || !strings.Contains(gh.Detail, "35 мс") {
+		t.Errorf("unexpected github probe result: %+v", gh)
+	}
+	tp := find(t, rs, "tls_probe")
+	if tp.Status != OK || !strings.Contains(tp.Detail, "REALITY 198.51.100.10:443") || !strings.Contains(tp.Detail, "fp=firefox") {
+		t.Errorf("unexpected tls_probe result: %+v", tp)
+	}
+}
+
+func TestCheckRealityTLSProbeFailureWarns(t *testing.T) {
+	f := healthy()
+	f.on("/var/run/tachyon/config.json", `{"outbounds":[{"tag":"reality-us","type":"vless","server":"203.0.113.5","server_port":8443,"routing_mark":16777216,"tls":{"enabled":true,"server_name":"example.com","utls":{"enabled":true,"fingerprint":"safari"},"reality":{"enabled":true}}}]}`).
+		on("--routing-mark '16777216'", `{"ok":false,"target":"203.0.113.5","connect_host":"203.0.113.5","port":8443,"sni":"example.com","fingerprint":"safari","tcp_ms":20,"tls_ms":0,"total_ms":4000,"error":"tls handshake failed"}`)
+
+	rs := RunRouter(f.run, nil)
+	tp := find(t, rs, "tls_probe")
+	if tp.Status != Warn || !strings.Contains(tp.Detail, "tls handshake failed") {
+		t.Errorf("expected Warn on failed REALITY probe, got %+v", tp)
+	}
+}

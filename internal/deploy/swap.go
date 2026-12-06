@@ -176,11 +176,12 @@ echo "==> [3/3] Настройка UCI (engine=%s) и перезапуск сл�
 uci -q set tachyon.settings.engine="%s"
 uci -q set tachyon.settings.subscription_engine="core"
 uci commit tachyon 2>/dev/null || true
+`, normTarget, normEdition, variantMarker, normTarget, uciEngine, uciEngine) + ConfigureWorkersEnvSnippet + `
 /etc/init.d/tachyon enable >/dev/null 2>&1 || true
 /etc/init.d/tachyon restart 2>&1 || /usr/bin/tachyon start 2>&1 || true
 rm -rf /tmp/tachyon-install 2>/dev/null || true
 echo "==> Обновление ядра завершено."
-`, normTarget, normEdition, variantMarker, normTarget, uciEngine, uciEngine)
+`
 
 	scriptPath := filepath.Join(staging.Dir, "install_on_router.sh")
 	if err := os.WriteFile(scriptPath, []byte(strings.ReplaceAll(script, "\r\n", "\n")), 0755); err != nil {

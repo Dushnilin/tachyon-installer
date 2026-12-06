@@ -375,7 +375,14 @@ func RunSaveSubscription(ctx *AppContext, subURL string) {
 		return
 	}
 
-	ctx.ConsoleWrite("[#22c55e]✓ Подписка сохранена. Ожидание запуска службы...[-]\n")
+	ctx.ConsoleWrite("[#22c55e]✓ Подписка сохранена. Подбор оптимального узла и ожидание запуска службы...[-]\n")
+	if benchRep, benchRes, benchErr := routerpkg.BenchmarkSubscriptionOnRouter(context.Background(), ctx.SSHClient, execFn, subURL, 3500*time.Millisecond); benchErr == nil {
+		if benchRep != nil && benchRep.RecommendedPrimary != nil && *benchRep.RecommendedPrimary != "" {
+			ctx.ConsoleWritef("[#38bdf8]• Оптимальный узел (subscription benchmark): %s (доступно %d/%d)[-]\n", *benchRep.RecommendedPrimary, benchRep.LiveNodes, benchRep.TotalNodes)
+		} else if len(benchRes) > 0 && benchRes[0].Success {
+			ctx.ConsoleWritef("[#38bdf8]• Быстрый узел: %s (%d мс)[-]\n", benchRes[0].Name, benchRes[0].LatencyMs)
+		}
+	}
 	time.Sleep(5 * time.Second)
 
 	result := routerpkg.VerifyAndFallback(ctx.SSHClient, execFn, ctx.SetSubTask)

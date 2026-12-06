@@ -20,6 +20,72 @@ if ! ls "$STAGE_DIR"/luci-app-tachyon* >/dev/null 2>&1 && \
      ls "$STAGE_DIR"/tachyon-*-v*.ipk >/dev/null 2>&1; }; then
     IS_TACHYON_V2=1
 fi`
+
+	// ConfigureWorkersEnvSnippet sets TACHYON_WORKERS=1 in environment config, UCI,
+	// and procd/init service scripts for light edition or low-RAM (<= 64 MiB) / 1-CPU devices.
+	ConfigureWorkersEnvSnippet = `TACHYON_ETC_DIR="${TACHYON_ETC_DIR:-/etc/tachyon}"
+TACHYON_INIT_DIR="${TACHYON_INIT_DIR:-/etc/init.d}"
+TACHYON_MEMINFO="${TACHYON_MEMINFO:-/proc/meminfo}"
+TACHYON_CPUINFO="${TACHYON_CPUINFO:-/proc/cpuinfo}"
+_ed_check="${_core_ed_val:-${EDITION:-}}"
+if [ -z "$_ed_check" ] && [ -s "$TACHYON_ETC_DIR/tachyon-core-edition" ]; then
+    _ed_check=$(head -n 1 "$TACHYON_ETC_DIR/tachyon-core-edition" 2>/dev/null | tr -d ' \r\n')
+fi
+_ram_kb=$(awk '/MemTotal/{print $2; exit}' "$TACHYON_MEMINFO" 2>/dev/null || echo 0)
+_cpu_cnt=$(grep -c '^processor[[:space:]]*:' "$TACHYON_CPUINFO" 2>/dev/null || true)
+if [ -z "$_cpu_cnt" ] || [ "$_cpu_cnt" -eq 0 ] 2>/dev/null; then
+    _cpu_cnt=$(nproc 2>/dev/null || echo 0)
+fi
+_need_single_worker=0
+if [ "$_ed_check" = "light" ]; then
+    _need_single_worker=1
+elif [ "${_ram_kb:-0}" -gt 0 ] 2>/dev/null && [ "${_ram_kb:-0}" -le 69632 ] 2>/dev/null; then
+    _need_single_worker=1
+elif [ "${_cpu_cnt:-0}" -eq 1 ] 2>/dev/null; then
+    _need_single_worker=1
+fi
+_apply_workers_init() {
+    _svc="$1"
+    [ -f "$_svc" ] || return 0
+    if grep -q '# tachyon-installer-workers' "$_svc" 2>/dev/null; then
+        grep -v '# tachyon-installer-workers' "$_svc" > "$_svc.tmp" 2>/dev/null || true
+        mv -f "$_svc.tmp" "$_svc" && chmod 0755 "$_svc" || rm -f "$_svc.tmp"
+    fi
+    if [ "$_need_single_worker" -eq 1 ]; then
+        if grep -q 'TACHYON_WORKERS' "$_svc" 2>/dev/null; then
+            return 0
+        fi
+        if grep -Eq 'procd_set_param[[:space:]]+command' "$_svc" 2>/dev/null; then
+            awk '{print; if (!done && /procd_set_param[ \t]+command/) {printf "\tprocd_append_param env TACHYON_WORKERS=1 # tachyon-installer-workers\n"; done=1}}' "$_svc" > "$_svc.tmp" && mv -f "$_svc.tmp" "$_svc" && chmod 0755 "$_svc" || rm -f "$_svc.tmp"
+        elif grep -Eq 'start_service[[:space:]]*\(\)' "$_svc" 2>/dev/null; then
+            awk '{print; if (!done && /start_service[ \t]*\(\)/) {printf "\texport TACHYON_WORKERS=1 # tachyon-installer-workers\n"; done=1}}' "$_svc" > "$_svc.tmp" && mv -f "$_svc.tmp" "$_svc" && chmod 0755 "$_svc" || rm -f "$_svc.tmp"
+        fi
+    fi
+}
+mkdir -p "$TACHYON_ETC_DIR" 2>/dev/null || true
+if [ "$_need_single_worker" -eq 1 ]; then
+    if [ -f "$TACHYON_ETC_DIR/tachyon-core.env" ]; then
+        grep -v '^TACHYON_WORKERS=' "$TACHYON_ETC_DIR/tachyon-core.env" > "$TACHYON_ETC_DIR/tachyon-core.env.tmp" 2>/dev/null || true
+        mv -f "$TACHYON_ETC_DIR/tachyon-core.env.tmp" "$TACHYON_ETC_DIR/tachyon-core.env" 2>/dev/null || true
+    fi
+    printf 'TACHYON_WORKERS=1\n' >> "$TACHYON_ETC_DIR/tachyon-core.env" 2>/dev/null || true
+    if command -v uci >/dev/null 2>&1 && uci -q get tachyon.settings >/dev/null 2>&1; then
+        uci -q set tachyon.settings.workers='1' 2>/dev/null || true
+        uci commit tachyon 2>/dev/null || true
+    fi
+else
+    if [ -f "$TACHYON_ETC_DIR/tachyon-core.env" ]; then
+        grep -v '^TACHYON_WORKERS=' "$TACHYON_ETC_DIR/tachyon-core.env" > "$TACHYON_ETC_DIR/tachyon-core.env.tmp" 2>/dev/null || true
+        mv -f "$TACHYON_ETC_DIR/tachyon-core.env.tmp" "$TACHYON_ETC_DIR/tachyon-core.env" 2>/dev/null || true
+        [ ! -s "$TACHYON_ETC_DIR/tachyon-core.env" ] && rm -f "$TACHYON_ETC_DIR/tachyon-core.env" 2>/dev/null || true
+    fi
+    if command -v uci >/dev/null 2>&1 && uci -q get tachyon.settings.workers >/dev/null 2>&1; then
+        uci -q delete tachyon.settings.workers 2>/dev/null || true
+        uci commit tachyon 2>/dev/null || true
+    fi
+fi
+_apply_workers_init "$TACHYON_INIT_DIR/tachyon-core"
+_apply_workers_init "$TACHYON_INIT_DIR/tachyon"`
 )
 
 // StagingArea manages a temporary local directory for storing packages before upload.
@@ -383,6 +449,8 @@ rm -rf /tmp/luci-modulecache/ /tmp/luci-indexcache* /var/luci-indexcache* /tmp/t
 if [ "$IS_TACHYON_V2" -eq 1 ] && [ -x /etc/init.d/rpcd ]; then
     /etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 fi
+
+` + ConfigureWorkersEnvSnippet + `
 
 echo "==> [5/5] Активация и запуск службы Tachyon..."
 /etc/init.d/tachyon enable >/dev/null 2>&1 || true

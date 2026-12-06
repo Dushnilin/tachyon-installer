@@ -1,8 +1,10 @@
 package router
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	gossh "golang.org/x/crypto/ssh"
 	sshutil "tachyon-installer/internal/ssh"
@@ -32,17 +34,22 @@ type GuidedSetupPlan struct {
 
 // GuidedSetupResult holds the outcome of each phase of the guided setup.
 type GuidedSetupResult struct {
-	DNSApplied     bool
-	DNSName        string
-	DNSLatencyMs   int64
-	StrategyApplied bool
-	StrategyName   string
-	EngineName     string
-	NetworkTuned   bool
-	TuneReport     NetworkTuneReport
-	VerifyResult   BypassReport
-	OverallSuccess bool
-	SummaryMessage string
+	DNSApplied               bool
+	DNSName                  string
+	DNSLatencyMs             int64
+	StrategyApplied          bool
+	StrategyName             string
+	EngineName               string
+	NetworkTuned             bool
+	TuneReport               NetworkTuneReport
+	RecommendedNode          string
+	RecommendedNodeLatencyMs int64
+	LiveNodes                int
+	TotalNodes               int
+	SubBenchReport           *CoreSubBenchReport
+	VerifyResult             BypassReport
+	OverallSuccess           bool
+	SummaryMessage           string
 }
 
 // GuidedProgressFn reports status updates during execution.
@@ -110,7 +117,39 @@ fi
 
 	// Apply Subscription if provided (Tunnel or Hybrid mode)
 	if plan.SubscriptionURL != "" {
-		progress("Сохранение ссылки подписки и запуск обновления узлов...", 0.70)
+		progress("Быстрый прогон узлов подписки (subscription benchmark)...", 0.68)
+		if benchRep, benchResults, benchErr := BenchmarkSubscriptionOnRouter(context.Background(), client, execFn, plan.SubscriptionURL, 3500*time.Millisecond); benchErr == nil {
+			if benchRep != nil {
+				res.SubBenchReport = benchRep
+				res.TotalNodes = benchRep.TotalNodes
+				res.LiveNodes = benchRep.LiveNodes
+				if benchRep.RecommendedPrimary != nil && *benchRep.RecommendedPrimary != "" {
+					res.RecommendedNode = *benchRep.RecommendedPrimary
+				}
+				for _, r := range benchResults {
+					if r.Name == res.RecommendedNode || (res.RecommendedNode == "" && r.Success) {
+						if res.RecommendedNode == "" {
+							res.RecommendedNode = r.Name
+						}
+						res.RecommendedNodeLatencyMs = r.LatencyMs
+						break
+					}
+				}
+			} else if len(benchResults) > 0 {
+				res.TotalNodes = len(benchResults)
+				for _, r := range benchResults {
+					if r.Success {
+						res.LiveNodes++
+						if res.RecommendedNode == "" {
+							res.RecommendedNode = r.Name
+							res.RecommendedNodeLatencyMs = r.LatencyMs
+						}
+					}
+				}
+			}
+		}
+
+		progress("Сохранение ссылки подписки и запуск обновления узлов...", 0.72)
 		if err := SaveSubscription(client, execFn, plan.SubscriptionURL); err == nil {
 			if res.EngineName == "" {
 				res.EngineName = "tachyon-core"
@@ -151,7 +190,11 @@ sleep 2
 	var summaryParts []string
 	summaryParts = append(summaryParts, fmt.Sprintf("DNS: %s (%d мс)", plan.ChosenDNS.Name, plan.ChosenDNS.LatencyMs))
 	if plan.SubscriptionURL != "" {
-		summaryParts = append(summaryParts, "VLESS Туннель активен")
+		if res.RecommendedNode != "" {
+			summaryParts = append(summaryParts, fmt.Sprintf("VLESS Туннель активен (узел: %s, %d мс, %d/%d)", res.RecommendedNode, res.RecommendedNodeLatencyMs, res.LiveNodes, res.TotalNodes))
+		} else {
+			summaryParts = append(summaryParts, "VLESS Туннель активен")
+		}
 	}
 	if res.StrategyApplied {
 		summaryParts = append(summaryParts, fmt.Sprintf("Стратегия: %s", plan.ChosenStrategy.Name))

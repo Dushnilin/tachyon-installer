@@ -77,3 +77,25 @@ func TestTestBypass_Failure(t *testing.T) {
 		t.Errorf("expected details to report failure, got %s", report.Details)
 	}
 }
+
+func TestTestBypass_ProbeTLSJSON(t *testing.T) {
+	mockExec := func(_ *gossh.Client, cmd string) (string, error) {
+		if strings.Contains(cmd, "nslookup") {
+			return "198.18.0.10\n", nil
+		}
+		if strings.Contains(cmd, "tachyon-core probe-tls") {
+			return `PROBE_TLS:YouTube {"ok":true,"target":"www.youtube.com","connect_host":"www.youtube.com","port":443,"sni":"www.youtube.com","fingerprint":"chrome","tcp_ms":10,"tls_ms":25,"total_ms":35,"tls_version":"TLSv1.3","alpn":"http/1.1","http_status":200,"bytes_read":128,"error":null}
+PROBE_TLS:Discord {"ok":true,"target":"discord.com","connect_host":"discord.com","port":443,"sni":"discord.com","fingerprint":"chrome","tcp_ms":12,"tls_ms":28,"total_ms":40,"tls_version":"TLSv1.3","alpn":null,"http_status":null,"bytes_read":0,"error":null}
+`, nil
+		}
+		return "", nil
+	}
+
+	report := TestBypass(nil, mockExec)
+	if !report.Success || report.HTTPStatus != 200 || report.LatencyMs != 35 {
+		t.Fatalf("expected YouTube probe-tls success with 200/35ms, got %+v", report)
+	}
+	if len(report.Probes) != 2 || !report.Probes[1].Success || report.Probes[1].HTTPStatus != 200 {
+		t.Fatalf("expected Discord TLS-only probe to derive HTTPStatus 200 and Success=true, got %+v", report.Probes)
+	}
+}

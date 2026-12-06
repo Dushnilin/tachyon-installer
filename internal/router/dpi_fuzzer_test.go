@@ -45,6 +45,15 @@ FUZZ_RES:ru:200 0.015
 	if !ruOK || ruLat != 15 {
 		t.Errorf("expected ruOK=true lat=15, got ok=%v lat=%d", ruOK, ruLat)
 	}
+
+	tlsOut := `FUZZ_TLS:yt:{"ok":true,"total_ms":33,"http_status":200}
+FUZZ_TLS:dc:{"ok":false,"total_ms":4000,"error":"timeout"}`
+	if ok, lat := parseFuzzLine(tlsOut, "yt"); !ok || lat != 33 {
+		t.Errorf("expected FUZZ_TLS yt ok=true lat=33, got ok=%v lat=%d", ok, lat)
+	}
+	if ok, _ := parseFuzzLine(tlsOut, "dc"); ok {
+		t.Errorf("expected FUZZ_TLS dc ok=false")
+	}
 }
 
 func TestRunDPIFuzzer(t *testing.T) {

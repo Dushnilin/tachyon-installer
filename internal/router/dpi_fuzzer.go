@@ -160,10 +160,21 @@ func RunDPIFuzzer(client *gossh.Client, execFn sshutil.ExecFunc, progressFn DPIF
 	}
 
 	// 3. Fallback: Fuzzing probe executed directly in shell on the router
-	// Probes YouTube, Discord, and control Russian site
+	// Probes YouTube, Discord, and control domestic site
 	fuzzScript := `
 probe_target() {
-    url="$1"
+    key="$1"
+    url="$2"
+    host="$3"
+    if command -v tachyon-core >/dev/null 2>&1; then
+        _pt=$(tachyon-core probe-tls "$host" --sni "$host" --fingerprint chrome --http-get / --timeout-ms 4000 --format json 2>/dev/null | tr -d '\r\n' || true)
+        case "$_pt" in
+            *'"ok"'*)
+                echo "FUZZ_TLS:$key:$_pt"
+                return 0
+                ;;
+        esac
+    fi
     if command -v curl >/dev/null 2>&1; then
         res=$(curl -s -o /dev/null -w "%{http_code} %{time_total}" -m 4 "$url" 2>/dev/null || echo "000 0")
     else
@@ -173,17 +184,13 @@ probe_target() {
             res="000 0"
         fi
     fi
-    echo "$res"
+    echo "FUZZ_RES:$key:$res"
 }
 
 # Run diagnostic probe for targets
-yt_res=$(probe_target "https://www.youtube.com")
-dc_res=$(probe_target "https://discord.com")
-ru_res=$(probe_target "https://gosuslugi.ru")
-
-echo "FUZZ_RES:yt:$yt_res"
-echo "FUZZ_RES:dc:$dc_res"
-echo "FUZZ_RES:ru:$ru_res"
+probe_target "yt" "https://www.youtube.com" "www.youtube.com"
+probe_target "dc" "https://discord.com" "discord.com"
+probe_target "ru" "https://gosuslugi.ru" "gosuslugi.ru"
 `
 	probeOut, _ := execFn(client, fuzzScript)
 	ytOK, ytLat := parseFuzzLine(probeOut, "yt")
@@ -273,10 +280,22 @@ echo "FUZZ_RES:ru:$ru_res"
 }
 
 func parseFuzzLine(out, prefix string) (bool, int64) {
+	tlsTag := "FUZZ_TLS:" + prefix + ":"
 	tag := "FUZZ_RES:" + prefix + ":"
 	lines := strings.Split(out, "\n")
 	for _, l := range lines {
 		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, tlsTag) {
+			raw := strings.TrimPrefix(l, tlsTag)
+			if ptRep, err := ParseProbeTLSReport(raw); err == nil {
+				_, ok := probeTLSStatusCode(ptRep)
+				latMs := ptRep.TotalMs
+				if latMs == 0 && ptRep.TLSMs > 0 {
+					latMs = ptRep.TLSMs
+				}
+				return ok, latMs
+			}
+		}
 		if strings.HasPrefix(l, tag) {
 			val := strings.TrimPrefix(l, tag)
 			fields := strings.Fields(val)
