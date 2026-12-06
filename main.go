@@ -59,6 +59,9 @@ func main() {
 	if opts.Engine != "" {
 		cfg.SelectedEngine = opts.Engine
 	}
+	if opts.Edition != "" {
+		cfg.SelectedEdition = opts.Edition
+	}
 	if opts.Mirror != "" {
 		cfg.SelectedMirror = opts.Mirror
 	}
@@ -188,10 +191,11 @@ func main() {
 				ctx.ProgressView.SetStep(2, "2/3: Активация ядра и настройка UCI")
 			}
 
-			err := deploypkg.HotSwapEngine(
+			err := deploypkg.HotSwapEngineWithEdition(
 				context.Background(),
 				client,
 				engineKey,
+				cfg.SelectedEdition,
 				mirrorKey,
 				isAPK,
 				distribArch,

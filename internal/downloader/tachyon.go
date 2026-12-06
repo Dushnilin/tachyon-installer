@@ -160,7 +160,7 @@ func FetchTachyonReleaseByTag(ctx context.Context, client *Client, tag string) (
 		}
 
 		// Fallback: try scraping expanded_assets or direct release page
-		targetTag := "1.8.2" // fallback latest
+		targetTag := "v2.0.0" // fallback latest
 		scraped, sErr := client.ScrapeExpandedAssets(ctx, "Dushnilin/tachyon", targetTag)
 		if sErr == nil && len(scraped) > 0 {
 			rel.TagName = targetTag
@@ -186,8 +186,8 @@ func FetchTachyonReleaseByTag(ctx context.Context, client *Client, tag string) (
 			}
 		}
 
-		// Fallback to known latest 2.0 beta tag via expanded_assets
-		targetTag := "v2.0.0-beta.7"
+		// Fallback to known latest 2.0 prerelease tag via expanded_assets
+		targetTag := "v2.0.1-rc.9"
 		var rel TachyonRelease
 		scraped, sErr := client.ScrapeExpandedAssets(ctx, "Dushnilin/tachyon", targetTag)
 		if sErr == nil && len(scraped) > 0 {
@@ -354,7 +354,7 @@ func ResolveTachyonAssetsForArchAndEdition(rel *TachyonRelease, isAPK bool, need
 			if name == exactName {
 				res.BackendURL = a.BrowserDownloadURL
 				res.BackendName = name
-			} else if res.BackendURL == "" && IsLightAssetName(name) == wantLight && strings.HasPrefix(name, archPrefix) && strings.HasSuffix(name, "."+ext) {
+			} else if res.BackendURL == "" && IsLightAssetName(name) == wantLight && !strings.HasPrefix(name, "tachyon-entware-") && strings.HasPrefix(name, archPrefix) && strings.HasSuffix(name, "."+ext) {
 				res.BackendURL = a.BrowserDownloadURL
 				res.BackendName = name
 			} else if name == "SHA256SUMS" || (res.SHA256URL == "" && name == "sha256sums.txt") {

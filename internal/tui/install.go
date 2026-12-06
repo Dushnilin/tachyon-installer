@@ -84,9 +84,18 @@ func RunExpressInstall(ctx *AppContext, opts InstallOptions) {
 		ctx.ConsoleWritef("[#cbd5e1]  • Общая память (RAM):   [#f1f5f9]%.1f МБ[-] [-]\n", ramMB)
 		ctx.ConsoleWritef("[#cbd5e1]  • Свободный Flash диск: [#f1f5f9]%.1f МБ[-] [-]\n", spaceMB)
 
-		if spaceKB > 0 && spaceKB < 8*1024 {
-			ctx.ConsoleWritef("[#ef5350]❌ ОШИБКА: Недостаточно свободного места на роутере (%.1f МБ)! Требуется минимум 8 МБ.[-]\n", spaceMB)
+		minFlashKB := int64(8 * 1024)
+		minFlashMB := 8
+		if dlpkg.NormalizeEdition(opts.SelectedEdition) == dlpkg.EditionLight {
+			minFlashKB = 5 * 1024
+			minFlashMB = 5
+		}
+		if spaceKB > 0 && spaceKB < minFlashKB {
+			ctx.ConsoleWritef("[#ef5350]❌ ОШИБКА: Недостаточно свободного места на роутере (%.1f МБ)! Требуется минимум %d МБ.[-]\n", spaceMB, minFlashMB)
 			return
+		}
+		if spaceKB > 0 && spaceKB < 10*1024 && dlpkg.NormalizeEdition(opts.SelectedEdition) == dlpkg.EditionFull {
+			ctx.ConsoleWritef("[#eab308]⚠️  Мало места на Flash (%.1f МБ < 10 МБ). Рекомендуется редакция Light (_light) или USB ExtRoot.[-]\n", spaceMB)
 		}
 
 		ctx.ConsoleWrite("[#22c55e]✓ Проверка памяти успешно пройдена![-]\n\n")
@@ -271,7 +280,7 @@ func RunExpressInstall(ctx *AppContext, opts InstallOptions) {
 		ctx.SetSubTask("Загрузка пакетов на роутер по SSH...", 0.2)
 
 		// Generate install_on_router.sh
-		_, err = staging.WriteRunnerScript(opts.SelectedEngine, isAPK, opts.InstallZRAM)
+		_, err = staging.WriteRunnerScriptWithEdition(opts.SelectedEngine, opts.SelectedEdition, isAPK, opts.InstallZRAM)
 		if err != nil {
 			ctx.ConsoleWritef("[#ef5350]❌ Ошибка генерации установочного скрипта: %v[-]\n", err)
 			return

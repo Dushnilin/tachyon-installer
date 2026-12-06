@@ -31,9 +31,10 @@ Under restrictive network conditions or on fresh OpenWrt installations, the rout
 
 ## Core Capabilities
 
-- **Support for 1.8.x Stable & 2.0 Beta Releases (`-version beta`)**:
-  - Supports both the stable branch (`latest` with `tachyon_*.apk`/`.ipk`, `luci-app-tachyon`, `sha256sums.txt`) and `2.0` branch pre-releases (`beta` or an explicit tag like `v2.0.0-beta.7` with single-bundle per-architecture `tachyon-<arch>-v<ver>.apk`/`.ipk`, `SHA256SUMS`, and embedded `:1680` panel).
-  - The TUI shows both release channels (`latest` and `beta`); upgrading a `1.x` router to `2.0` automatically migrates and preserves `/etc/config/tachyon` in `/etc/tachyon/backup-pre-2.0/tachyon.uci`, cleans up legacy `ucode`/`rpcd` files, and disables the standalone `tachyon-core` init service.
+- **Support for 1.8.x, 2.0 & Light Edition (`-light`)**:
+  - Supports both the legacy `1.8.x` branch (`tachyon_*.apk`/`.ipk`, `luci-app-tachyon`, `sha256sums.txt`) and `2.0` releases (`latest` stable `v2.0.0+` and `beta` pre-releases `v2.0.1-rc.*` with single-bundle per-architecture `tachyon-<arch>-v<ver>.apk`/`.ipk`, `SHA256SUMS`, and embedded `:1680` panel).
+  - Supports full **Light edition** deployment (`-light` / `-edition light` or `TACHYON_EDITION=light`): resolves lightweight `_light` packages for both `tachyon` and `tachyon-core`, and records `/etc/tachyon/tachyon-core-edition` on the router.
+  - The TUI displays both release channels (`latest` and `beta`) and the Light edition toggle; upgrading a `1.x` router to `2.0` automatically migrates and preserves `/etc/config/tachyon` in `/etc/tachyon/backup-pre-2.0/tachyon.uci`, cleans up legacy `ucode`/`rpcd` files, and disables the standalone `tachyon-core` init service.
 - **Single Native `tachyon-core` Engine (Rust)**:
   - Starting with **Tachyon 1.8.0**, `tachyon-core` is the sole supported core (~4.2 MB RAM, zero GC pauses, built-in Adaptive Desync 2.0, AmneziaWG 2.0, VLESS/xHTTP/Reality, Hysteria2, TUIC, ShadowTLS, AnyTLS, CSQTT, WDTT/QWDTT v3, Mieru, embedded FPTN and Tailscale, IPv6/FakeIPv6 `fc00::/18`, Leak Guard, and binary `.trs` rule-sets).
   - When upgrading older installations, the installer removes legacy `sing-box` packages and migrates UCI settings to `engine='tachyon-core'` and `subscription_engine='core'`.
@@ -87,12 +88,17 @@ Detects your workstation OS and architecture (`amd64` / `arm64`), downloads the 
 **Windows (PowerShell):**
 ```powershell
 irm https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.ps1 | iex
+# Launch directly in Light edition:
+$env:TACHYON_EDITION = "light"; irm https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.ps1 | iex
 ```
 *(Mirror fallback:* `irm https://gh-proxy.com/https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.ps1 | iex`*)*
 
 **Linux & macOS:**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.sh | bash
+# Launch directly in Light edition (TUI or headless):
+curl -fsSL https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.sh | bash -s -- -light
+curl -fsSL https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.sh | TACHYON_EDITION=light bash
 ```
 *(Mirror fallback:* `curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.sh | bash`*)*
 
@@ -117,7 +123,7 @@ Run `./tachyon-installer` (or `.\tachyon-installer.exe` on Windows) with no flag
 
 - `Tab` / `↑` `↓` — navigate fields and sections;
 - `←` `→` or keys `1`–`2` — select core deployment mode (`tachyon-core` / skip), version, and mirror on the options screen;
-- `Space` — toggle options (`luci-i18n-tachyon-ru`, `zram-swap`);
+- `Space` — toggle options (`luci-i18n-tachyon-ru`, `zram-swap`, `Light` edition);
 - Global shortcuts on the welcome and options screens:
   - `A` — guided setup wizard (DNS + Adaptive Desync 2.0 + network tuning);
   - `W` — AmneziaWG 2.0 / Cloudflare WARP setup;
@@ -139,9 +145,12 @@ Run `./tachyon-installer` (or `.\tachyon-installer.exe` on Windows) with no flag
 # Express installation of the latest stable release with tachyon-core and zRAM-swap
 ./tachyon-installer -ip 192.168.1.1 -pass "secret" -engine tachyon-core -zram -yes
 
-# Install the latest 2.0 beta pre-release or an explicit beta tag
+# Express installation in Light client-only edition (_light bundle + _light core)
+./tachyon-installer -ip 192.168.1.1 -pass "secret" -light -zram -yes
+
+# Install the latest 2.0 pre-release (rc/beta) or an explicit tag
 ./tachyon-installer -ip 192.168.1.1 -pass "secret" -version beta -yes
-./tachyon-installer -ip 192.168.1.1 -pass "secret" -version v2.0.0-beta.7 -yes
+./tachyon-installer -ip 192.168.1.1 -pass "secret" -version v2.0.1-rc.9 -light -yes
 
 # Express installation with immediate subscription import (HTTPS, vless://, happ://crypt4/..., fptn:)
 ./tachyon-installer -ip 192.168.1.1 -pass "secret" -sub "https://example.com/sub" -yes
@@ -202,7 +211,7 @@ cd tachyon-installer
 go build -o tachyon-installer .
 
 # Cross-compile all 6 desktop targets (windows/linux/darwin, amd64 + arm64) into dist/
-go run scripts/build.go -v 1.15.0
+go run scripts/build.go -v 1.16.0
 ```
 
 ---

@@ -13,7 +13,7 @@ import (
 	dlpkg "tachyon-installer/internal/downloader"
 )
 
-// HotSwapEngine downloads only the chosen engine and updates the router's active engine in UCI
+// HotSwapEngine downloads only the chosen engine (Full edition) and updates the router's active engine in UCI
 // without reinstalling LuCI or clearing subscription configurations.
 func HotSwapEngine(
 	ctx context.Context,
@@ -25,12 +25,29 @@ func HotSwapEngine(
 	detectedArch string,
 	logFn func(string),
 ) error {
+	return HotSwapEngineWithEdition(ctx, client, targetEngine, dlpkg.EditionFull, mirror, isAPK, distribArch, detectedArch, logFn)
+}
+
+// HotSwapEngineWithEdition downloads only the chosen engine and edition ("full" or "light")
+// and updates the router's active engine without reinstalling LuCI or clearing subscription configurations.
+func HotSwapEngineWithEdition(
+	ctx context.Context,
+	client *gossh.Client,
+	targetEngine string,
+	edition string,
+	mirror string,
+	isAPK bool,
+	distribArch string,
+	detectedArch string,
+	logFn func(string),
+) error {
 	if logFn == nil {
 		logFn = func(string) {}
 	}
 
 	normTarget := string(dlpkg.NormalizeEngine(targetEngine))
-	logFn(fmt.Sprintf("→ Обновление ядра на [%s]...\n", normTarget))
+	normEdition := dlpkg.NormalizeEdition(edition)
+	logFn(fmt.Sprintf("→ Обновление ядра на [%s] (редакция: %s)...\n", normTarget, normEdition))
 
 	staging, err := NewStagingArea()
 	if err != nil {
@@ -43,8 +60,8 @@ func HotSwapEngine(
 		mirrorMgr := dlpkg.NewMirrorManager(mirror)
 		dlClient := dlpkg.NewClient(mirrorMgr)
 
-		logFn(fmt.Sprintf("→ Поиск пакетов ядра %s для %s (%s)...\n", normTarget, detectedArch, distribArch))
-		assets, err := dlpkg.ResolveEngineAssets(ctx, dlClient, dlpkg.EngineType(normTarget), distribArch, detectedArch, isAPK)
+		logFn(fmt.Sprintf("→ Поиск пакетов ядра %s (%s) для %s (%s)...\n", normTarget, normEdition, detectedArch, distribArch))
+		assets, err := dlpkg.ResolveEngineAssetsForEdition(ctx, dlClient, dlpkg.EngineType(normTarget), distribArch, detectedArch, isAPK, normEdition)
 		if err != nil {
 			return fmt.Errorf("resolve engine assets: %w", err)
 		}
@@ -85,6 +102,7 @@ fi
 killall -9 tachyon-core sing-box 2>/dev/null || true
 
 ENGINE="%s"
+EDITION="%s"
 VARIANT_MARKER="%s"
 if command -v apk >/dev/null 2>&1; then
     PKG_MGR="apk"
@@ -128,15 +146,27 @@ else
     ls /tmp/tachyon-install/*.ipk >/dev/null 2>&1 && opkg install --force-reinstall --force-overwrite /tmp/tachyon-install/*.ipk 2>&1 || true
 fi
 
-# Write variant marker & clear stale cache.db
+# Write variant/edition markers & clear stale cache.db
 if [ -n "$VARIANT_MARKER" ]; then
-    mkdir -p /etc/tachyon /etc/tachyon-core /tmp/tachyon-core /usr/share/tachyon-core 2>/dev/null || true
+    mkdir -p /etc/tachyon /etc/tachyon-core /tmp/tachyon-core /usr/share/tachyon-core /var/run/tachyon 2>/dev/null || true
     printf '%%s\n' "$VARIANT_MARKER" > /etc/tachyon/tachyon-core-variant 2>/dev/null || true
+    _core_ed_val="$EDITION"
     if [ -x /usr/bin/tachyon-core ]; then
         _tc_ver=$(/usr/bin/tachyon-core --version 2>/dev/null | head -n 1 | awk '{print $NF}')
-        [ -n "$_tc_ver" ] && printf '%%s\n' "$_tc_ver" > /etc/tachyon/tachyon-core-version 2>/dev/null || true
+        [ -n "$_tc_ver" ] && {
+            printf '%%s\n' "$_tc_ver" > /etc/tachyon/tachyon-core-version 2>/dev/null || true
+            printf '%%s\n' "$_tc_ver" > /var/run/tachyon/tachyon-core-version 2>/dev/null || true
+        }
+        _tc_ed=$(/usr/bin/tachyon-core version --json 2>/dev/null | sed -n 's/.*"edition"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+        case "$_tc_ed" in
+            light|client) _core_ed_val="light" ;;
+            full) _core_ed_val="full" ;;
+        esac
     fi
+    printf '%%s\n' "$_core_ed_val" > /etc/tachyon/tachyon-core-edition 2>/dev/null || true
+    printf '%%s\n' "$_core_ed_val" > /var/run/tachyon/tachyon-core-edition 2>/dev/null || true
     rm -f /tmp/tachyon-core/cache.db* /usr/share/tachyon-core/cache.db* /etc/tachyon-core/cache.db* /var/run/sing-box/cache.db* 2>/dev/null || true
+    rm -rf /tmp/tachyon-rs/component-update-checks 2>/dev/null || true
     if [ ! -x /etc/init.d/tachyon-core ] && command -v ucode >/dev/null 2>&1 && [ -f /usr/lib/tachyon/core/process.uc ]; then
         ucode -L /usr/lib/tachyon -e 'let fs = require("fs"); let cp = require("core.process"); fs.writefile("/etc/init.d/tachyon-core", cp.managed_core_init_script("", true)); fs.chmod("/etc/init.d/tachyon-core", 0755);' 2>/dev/null || true
     fi
@@ -150,7 +180,7 @@ uci commit tachyon 2>/dev/null || true
 /etc/init.d/tachyon restart 2>&1 || /usr/bin/tachyon start 2>&1 || true
 rm -rf /tmp/tachyon-install 2>/dev/null || true
 echo "==> Обновление ядра завершено."
-`, normTarget, variantMarker, normTarget, uciEngine, uciEngine)
+`, normTarget, normEdition, variantMarker, normTarget, uciEngine, uciEngine)
 
 	scriptPath := filepath.Join(staging.Dir, "install_on_router.sh")
 	if err := os.WriteFile(scriptPath, []byte(strings.ReplaceAll(script, "\r\n", "\n")), 0755); err != nil {

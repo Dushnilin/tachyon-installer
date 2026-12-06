@@ -190,5 +190,16 @@ func TestParseFlags_EditionAndLight(t *testing.T) {
 	if err != nil || optsUnknown.Edition != "full" {
 		t.Fatalf("expected unknown -edition to fall back to 'full', got err=%v edition=%q", err, optsUnknown.Edition)
 	}
+
+	optsCoreLight, err := ParseFlags([]string{"-engine", "tachyon-core-light"}, cfg, "v2.0.0")
+	if err != nil || optsCoreLight.Engine != "tachyon-core" || optsCoreLight.Edition != "light" {
+		t.Fatalf("expected -engine tachyon-core-light -> engine='tachyon-core', edition='light', got err=%v engine=%q edition=%q", err, optsCoreLight.Engine, optsCoreLight.Edition)
+	}
+
+	t.Setenv("TACHYON_EDITION", "light")
+	optsEnv, err := ParseFlags([]string{}, cfg, "v2.0.0")
+	if err != nil || optsEnv.Edition != "light" {
+		t.Fatalf("expected TACHYON_EDITION=light to set Edition='light', got err=%v edition=%q", err, optsEnv.Edition)
+	}
 }
 

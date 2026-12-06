@@ -2,6 +2,7 @@
 # Usage:
 #   irm https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.ps1 | iex
 #   irm https://gh-proxy.com/https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.ps1 | iex
+#   $env:TACHYON_EDITION = "light"; irm https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.ps1 | iex
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
 
@@ -23,11 +24,13 @@ if (-not (Test-Path $tempDir)) {
 $targetPath = [System.IO.Path]::Combine($tempDir, "tachyon-installer.exe")
 
 # 3. Candidate Mirrors for reliable download
+$baseReleaseUrl = "https://github.com/Dushnilin/tachyon-installer/releases/latest/download"
 $mirrors = @(
-    "https://github.com/Dushnilin/tachyon-installer/releases/latest/download/$binaryName",
-    "https://gh-proxy.com/https://github.com/Dushnilin/tachyon-installer/releases/latest/download/$binaryName",
-    "https://ghfast.top/https://github.com/Dushnilin/tachyon-installer/releases/latest/download/$binaryName",
-    "https://gh.ddlc.top/https://github.com/Dushnilin/tachyon-installer/releases/latest/download/$binaryName"
+    "$baseReleaseUrl/$binaryName",
+    "https://gh-proxy.com/$baseReleaseUrl/$binaryName",
+    "https://ghfast.top/$baseReleaseUrl/$binaryName",
+    "https://gh.ddlc.top/$baseReleaseUrl/$binaryName",
+    "https://gh-proxy.org/$baseReleaseUrl/$binaryName"
 )
 
 $downloaded = $false
@@ -52,6 +55,35 @@ if (-not $downloaded) {
     return
 }
 
-# 4. Launch Installer in Current Console Window
+# 4. Forward Env Overrides if not explicitly passed in $args
+$launchArgs = @()
+$hasEdition = ($args -match '^--?(light|edition(=.*)?)$').Count -gt 0
+$hasVersion = ($args -match '^--?(beta|version(=.*)?)$').Count -gt 0
+$hasMirror = ($args -match '^--?mirror(=.*)?$').Count -gt 0
+
+foreach ($a in $args) {
+    if ($a -eq "--beta" -or $a -eq "-beta") {
+        $launchArgs += @("-version", "beta")
+    } else {
+        $launchArgs += $a
+    }
+}
+
+if (-not $hasEdition -and $env:TACHYON_EDITION) {
+    $edNorm = $env:TACHYON_EDITION.Trim().ToLower()
+    if ($edNorm -in @("light", "lite", "_light", "client")) {
+        $launchArgs = @("-light") + $launchArgs
+    } elseif ($edNorm -eq "full") {
+        $launchArgs = @("-edition", "full") + $launchArgs
+    }
+}
+if (-not $hasVersion -and $env:TACHYON_VERSION) {
+    $launchArgs = @("-version", $env:TACHYON_VERSION.Trim()) + $launchArgs
+}
+if (-not $hasMirror -and $env:TACHYON_MIRROR) {
+    $launchArgs = @("-mirror", $env:TACHYON_MIRROR.Trim()) + $launchArgs
+}
+
+# 5. Launch Installer in Current Console Window
 Write-Host "==> Launching Tachyon Installer..." -ForegroundColor Cyan
-& "$targetPath" @args
+& "$targetPath" @launchArgs

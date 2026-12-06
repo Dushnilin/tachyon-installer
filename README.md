@@ -31,9 +31,10 @@
 
 ## Ключевые возможности
 
-- **Поддержка релизов 1.8.x и бета-сборок ветки 2.0 (`-version beta`)**:
-  - Поддерживается как стабильная ветка (`latest`, пакеты `tachyon_*.apk`/`.ipk`, `luci-app-tachyon`, `sha256sums.txt`), так и бета-релизы ветки `2.0` (`beta` или конкретный тег, например `v2.0.0-beta.7`: единый архитектурный пакет `tachyon-<arch>-v<ver>.apk`/`.ipk`, `SHA256SUMS`, встроенная панель `:1680`).
-  - В TUI отображаются оба канала (`latest` и `beta`), а при обновлении с `1.x` на `2.0` выполняется автоматическая миграция с сохранением `/etc/config/tachyon` в `/etc/tachyon/backup-pre-2.0/tachyon.uci`, очисткой legacy-файлов `ucode`/`rpcd` и отключением отдельного init-сервиса `tachyon-core`.
+- **Поддержка релизов 1.8.x, 2.0 и редакции Light (`-light`)**:
+  - Поддерживаются как классическая ветка `1.8.x` (`tachyon_*.apk`/`.ipk`, `luci-app-tachyon`, `sha256sums.txt`), так и релизы ветки `2.0` (`latest` — стабильный `v2.0.0+`, `beta` — pre-release `v2.0.1-rc.*`: единый архитектурный пакет `tachyon-<arch>-v<ver>.apk`/`.ipk`, `SHA256SUMS`, встроенная панель `:1680`).
+  - Поддерживается установка **редакции Light** (`-light` / `-edition light` или переменная `TACHYON_EDITION=light`): одновременно выбираются облегчённые `_light`-сборки самого `tachyon` и ядра `tachyon-core`, а на роутере записывается маркер `/etc/tachyon/tachyon-core-edition`.
+  - В TUI отображаются оба канала (`latest` и `beta`) и переключатель редакции Light; при обновлении с `1.x` на `2.0` выполняется автоматическая миграция с сохранением `/etc/config/tachyon` в `/etc/tachyon/backup-pre-2.0/tachyon.uci`, очисткой legacy-файлов `ucode`/`rpcd` и отключением отдельного init-сервиса `tachyon-core`.
 - **Единое нативное ядро `tachyon-core` (Rust)**:
   - Начиная с **Tachyon 1.8.0**, единственным поддерживаемым ядром является `tachyon-core` (~4.2 МБ ОЗУ, без пауз GC, встроенные Adaptive Desync 2.0, AmneziaWG 2.0, VLESS/xHTTP/Reality, Hysteria2, TUIC, ShadowTLS, AnyTLS, CSQTT, WDTT/QWDTT v3, Mieru, встроенные FPTN и Tailscale, IPv6/FakeIPv6 `fc00::/18`, Leak Guard и бинарные списки `.trs`).
   - При обновлении роутера со старых конфигураций установщик автоматически удаляет устаревшие пакеты `sing-box` и мигрирует профиль на `engine='tachyon-core'` и `subscription_engine='core'`.
@@ -87,12 +88,17 @@
 **Windows (PowerShell):**
 ```powershell
 irm https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.ps1 | iex
+# Сразу в редакции Light:
+$env:TACHYON_EDITION = "light"; irm https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.ps1 | iex
 ```
 *(Через зеркало:* `irm https://gh-proxy.com/https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.ps1 | iex`*)*
 
 **Linux и macOS:**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.sh | bash
+# Сразу в редакции Light (интерактивно или headless):
+curl -fsSL https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.sh | bash -s -- -light
+curl -fsSL https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.sh | TACHYON_EDITION=light bash
 ```
 *(Через зеркало:* `curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/install.sh | bash`*)*
 
@@ -117,7 +123,7 @@ curl -fsSL https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/in
 
 - `Tab` / `↑` `↓` — перемещение между полями и разделами;
 - `←` `→` или клавиши `1`–`2` — выбор режима установки ядра (`tachyon-core` / пропуск), версии и зеркала на экране параметров;
-- `Space` — переключение флагов (`luci-i18n-tachyon-ru`, `zram-swap`);
+- `Space` — переключение флагов (`luci-i18n-tachyon-ru`, `zram-swap`, редакция `Light`);
 - Горячие клавиши на стартовом экране и дашборде:
   - `A` — мастер быстрой настройки (DNS + Adaptive Desync 2.0 + сетевой тюнинг);
   - `W` — настройка AmneziaWG 2.0 / Cloudflare WARP;
@@ -139,9 +145,12 @@ curl -fsSL https://raw.githubusercontent.com/Dushnilin/tachyon-installer/main/in
 # Экспресс-установка стабильной версии с ядром tachyon-core и включением zRAM-swap
 ./tachyon-installer -ip 192.168.1.1 -pass "secret" -engine tachyon-core -zram -yes
 
-# Установка актуальной бета-сборки с ветки 2.0 (pre-release) или точного тега
+# Установка сразу в облегчённой клиентской редакции Light (_light пакет + _light ядро)
+./tachyon-installer -ip 192.168.1.1 -pass "secret" -light -zram -yes
+
+# Установка актуальной pre-release сборки с ветки 2.0 (rc/beta) или точного тега
 ./tachyon-installer -ip 192.168.1.1 -pass "secret" -version beta -yes
-./tachyon-installer -ip 192.168.1.1 -pass "secret" -version v2.0.0-beta.7 -yes
+./tachyon-installer -ip 192.168.1.1 -pass "secret" -version v2.0.1-rc.9 -light -yes
 
 # Установка с одновременным импортом подписки (HTTPS, vless://, happ://crypt4/..., fptn:)
 ./tachyon-installer -ip 192.168.1.1 -pass "secret" -sub "https://example.com/sub" -yes
@@ -202,7 +211,7 @@ cd tachyon-installer
 go build -o tachyon-installer .
 
 # Кросс-компиляция всех 6 десктопных целей (windows/linux/darwin, amd64 + arm64) в dist/
-go run scripts/build.go -v 1.15.0
+go run scripts/build.go -v 1.16.0
 ```
 
 ---

@@ -187,3 +187,24 @@ func TestDetectTachyonV2ShellSnippet(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateRunnerScriptWithEdition_LightAndFull(t *testing.T) {
+	lightScript := deploy.GenerateRunnerScriptWithEdition("tachyon-core", "light", true)
+	if !strings.Contains(lightScript, `EDITION="light"`) {
+		t.Errorf("expected EDITION=\"light\" in light runner script")
+	}
+	if !strings.Contains(lightScript, "/etc/tachyon/tachyon-core-edition") {
+		t.Errorf("expected /etc/tachyon/tachyon-core-edition write in runner script")
+	}
+	if !strings.Contains(lightScript, "/var/run/tachyon/tachyon-core-edition") {
+		t.Errorf("expected /var/run/tachyon/tachyon-core-edition write in runner script")
+	}
+	if !strings.Contains(lightScript, "/tmp/tachyon-rs/component-update-checks") {
+		t.Errorf("expected component-update-checks cache cleanup in runner script")
+	}
+
+	fullScript := deploy.GenerateRunnerScriptWithEdition("tachyon-core", "unknown", false)
+	if !strings.Contains(fullScript, `EDITION="full"`) {
+		t.Errorf("expected unknown edition to normalize to EDITION=\"full\"")
+	}
+}

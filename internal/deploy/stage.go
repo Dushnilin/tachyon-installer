@@ -65,8 +65,22 @@ func normalizeInstallEngine(selectedEngine string) string {
 	}
 }
 
-// GenerateRunnerScript generates the shell script to be executed on the OpenWrt router.
+func normalizeInstallEdition(edition string) string {
+	switch strings.ToLower(strings.TrimSpace(edition)) {
+	case "light", "lite", "_light", "client":
+		return "light"
+	default:
+		return "full"
+	}
+}
+
+// GenerateRunnerScript generates the shell script to be executed on the OpenWrt router (Full edition).
 func GenerateRunnerScript(selectedEngine string, isAPK bool, installZRAM ...bool) string {
+	return GenerateRunnerScriptWithEdition(selectedEngine, "full", isAPK, installZRAM...)
+}
+
+// GenerateRunnerScriptWithEdition generates the shell script to be executed on the OpenWrt router for the chosen edition ("full" or "light").
+func GenerateRunnerScriptWithEdition(selectedEngine, edition string, isAPK bool, installZRAM ...bool) string {
 	withZRAM := false
 	if len(installZRAM) > 0 && installZRAM[0] {
 		withZRAM = true
@@ -90,6 +104,7 @@ fi
 	}
 
 	normEngine := normalizeInstallEngine(selectedEngine)
+	normEdition := normalizeInstallEdition(edition)
 	variantMarker := VariantMarkerForEngine(normEngine)
 
 	script := `#!/bin/sh
@@ -140,6 +155,7 @@ else
 fi
 ` + zramSection + `
 ENGINE="` + normEngine + `"
+EDITION="` + normEdition + `"
 VARIANT_MARKER="` + variantMarker + `"
 
 # Pre-clean legacy sing-box packages when installing tachyon-core (Tachyon 1.8.0+)
@@ -324,13 +340,21 @@ fi
 if [ -n "$VARIANT_MARKER" ]; then
     mkdir -p /etc/tachyon /etc/tachyon-core /tmp/tachyon-core /usr/share/tachyon-core /var/run/tachyon 2>/dev/null || true
     printf '%s\n' "$VARIANT_MARKER" > /etc/tachyon/tachyon-core-variant 2>/dev/null || true
+    _core_ed_val="$EDITION"
     if [ -x /usr/bin/tachyon-core ]; then
         _tc_ver=$(/usr/bin/tachyon-core --version 2>/dev/null | head -n 1 | awk '{print $NF}')
         [ -n "$_tc_ver" ] && {
             printf '%s\n' "$_tc_ver" > /etc/tachyon/tachyon-core-version 2>/dev/null || true
             printf '%s\n' "$_tc_ver" > /var/run/tachyon/tachyon-core-version 2>/dev/null || true
         }
+        _tc_ed=$(/usr/bin/tachyon-core version --json 2>/dev/null | sed -n 's/.*"edition"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+        case "$_tc_ed" in
+            light|client) _core_ed_val="light" ;;
+            full) _core_ed_val="full" ;;
+        esac
     fi
+    printf '%s\n' "$_core_ed_val" > /etc/tachyon/tachyon-core-edition 2>/dev/null || true
+    printf '%s\n' "$_core_ed_val" > /var/run/tachyon/tachyon-core-edition 2>/dev/null || true
     rm -f /tmp/tachyon-core/cache.db* /usr/share/tachyon-core/cache.db* /etc/tachyon-core/cache.db* /var/run/sing-box/cache.db* 2>/dev/null || true
     if [ "$IS_TACHYON_V2" -eq 1 ]; then
         # In Tachyon 2.0 the daemon itself supervises tachyon-core; disable standalone init service
@@ -355,7 +379,7 @@ elif [ "$ENGINE" != "skip" ]; then
 fi
 
 echo "==> [4/5] Очистка кэша веб-интерфейса LuCI..."
-rm -rf /tmp/luci-modulecache/ /tmp/luci-indexcache* /var/luci-indexcache* 2>/dev/null || true
+rm -rf /tmp/luci-modulecache/ /tmp/luci-indexcache* /var/luci-indexcache* /tmp/tachyon-rs/component-update-checks 2>/dev/null || true
 if [ "$IS_TACHYON_V2" -eq 1 ] && [ -x /etc/init.d/rpcd ]; then
     /etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 fi
@@ -372,9 +396,14 @@ echo "==> Установка на роутере завершена."
 	return script
 }
 
-// WriteRunnerScript writes the runner script to the staging directory.
+// WriteRunnerScript writes the runner script to the staging directory (Full edition).
 func (s *StagingArea) WriteRunnerScript(selectedEngine string, isAPK bool, installZRAM ...bool) (string, error) {
-	content := GenerateRunnerScript(selectedEngine, isAPK, installZRAM...)
+	return s.WriteRunnerScriptWithEdition(selectedEngine, "full", isAPK, installZRAM...)
+}
+
+// WriteRunnerScriptWithEdition writes the runner script for the chosen edition to the staging directory.
+func (s *StagingArea) WriteRunnerScriptWithEdition(selectedEngine, edition string, isAPK bool, installZRAM ...bool) (string, error) {
+	content := GenerateRunnerScriptWithEdition(selectedEngine, edition, isAPK, installZRAM...)
 	path := filepath.Join(s.Dir, "install_on_router.sh")
 	if err := os.WriteFile(path, []byte(content), 0755); err != nil {
 		return "", err

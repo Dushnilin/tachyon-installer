@@ -96,7 +96,11 @@ func ParseFlags(args []string, defaultCfg *appconfig.Config, appVersion string) 
 	fs.StringVar(&opts.SwitchEngine, "switch-engine", "", "Обновление/переключение активного ядра (tachyon-core) на роутере без переустановки LuCI")
 	fs.StringVar(&opts.Mirror, "mirror", defaultCfg.SelectedMirror, "Зеркало загрузки GitHub: auto, direct, https://gh-proxy.com/ и др.")
 	fs.StringVar(&opts.Version, "version", defaultCfg.TachyonVersion, "Версия Tachyon: latest (стабильный), beta (ветка 2.0) или тег релиза (например 1.8.2, v2.0.0-beta.7)")
-	fs.StringVar(&opts.Edition, "edition", defaultCfg.SelectedEdition, "Редакция Tachyon: full (полная) или light (клиентская без серверных модулей)")
+	editionDef := defaultCfg.SelectedEdition
+	if envEd := strings.TrimSpace(os.Getenv("TACHYON_EDITION")); envEd != "" {
+		editionDef = dlpkg.NormalizeEdition(envEd)
+	}
+	fs.StringVar(&opts.Edition, "edition", editionDef, "Редакция Tachyon: full (полная) или light (клиентская без серверных модулей)")
 	fs.BoolVar(&opts.Light, "light", false, "Установить облегчённую клиентскую редакцию (эквивалент -edition light)")
 	fs.BoolVar(&opts.InstallI18n, "i18n", defaultCfg.InstallI18n, "Установить русскую локализацию LuCI")
 	fs.BoolVar(&opts.InstallZRAM, "zram", defaultCfg.InstallZRAM, "Включить zRAM-swap (сжатый SWAP в ОЗУ)")
@@ -140,9 +144,15 @@ func ParseFlags(args []string, defaultCfg *appconfig.Config, appVersion string) 
 	}
 
 	if opts.Engine != "" && opts.Engine != "skip" {
+		if strings.EqualFold(strings.TrimSpace(opts.Engine), "tachyon-core-light") {
+			opts.Light = true
+		}
 		opts.Engine = string(dlpkg.NormalizeEngine(opts.Engine))
 	}
 	if opts.SwitchEngine != "" {
+		if strings.EqualFold(strings.TrimSpace(opts.SwitchEngine), "tachyon-core-light") {
+			opts.Light = true
+		}
 		opts.SwitchEngine = string(dlpkg.NormalizeEngine(opts.SwitchEngine))
 	}
 	if opts.Light {
@@ -351,6 +361,7 @@ func Run(opts *Options) int {
 
 		deployCfg := fleet.DeployConfig{
 			TargetVersion:  opts.Version,
+			TargetEdition:  opts.Edition,
 			SelectedMirror: opts.Mirror,
 			InstallI18n:    opts.InstallI18n,
 			Concurrency:    opts.FleetConcurrency,
@@ -821,10 +832,11 @@ func Run(opts *Options) int {
 			distribArch = detectedArch
 		}
 		logFn := func(msg string) { fmt.Print(msg) }
-		err := deploypkg.HotSwapEngine(
+		err := deploypkg.HotSwapEngineWithEdition(
 			context.Background(),
 			client,
 			opts.SwitchEngine,
+			opts.Edition,
 			opts.Mirror,
 			isAPK,
 			distribArch,
@@ -968,7 +980,7 @@ func runHeadlessInstall(client *gossh.Client, isAPK bool, opts *Options) int {
 
 	// Step 6: Deploy & Execute
 	fmt.Println("→ [6/7] Загрузка и выполнение установки на роутере...")
-	_, err = staging.WriteRunnerScript(opts.Engine, isAPK, installZRAM)
+	_, err = staging.WriteRunnerScriptWithEdition(opts.Engine, opts.Edition, isAPK, installZRAM)
 	if err != nil {
 		fmt.Printf("[✗] Ошибка генерации runner скрипта: %v\n", err)
 		return 1

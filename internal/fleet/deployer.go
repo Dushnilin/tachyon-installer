@@ -20,10 +20,11 @@ import (
 
 // DeployConfig controls parameters for mass deployment.
 type DeployConfig struct {
-	TargetVersion string
+	TargetVersion  string
+	TargetEdition  string
 	SelectedMirror string
-	InstallI18n   bool
-	Concurrency   int
+	InstallI18n    bool
+	Concurrency    int
 }
 
 // DeployFleet runs mass concurrent deployment across all selected FleetNodes.
@@ -34,6 +35,7 @@ func DeployFleet(ctx context.Context, nodes []*FleetNode, cfg DeployConfig, upda
 	if cfg.TargetVersion == "" {
 		cfg.TargetVersion = "latest"
 	}
+	cfg.TargetEdition = dlpkg.NormalizeEdition(cfg.TargetEdition)
 	if cfg.SelectedMirror == "" {
 		cfg.SelectedMirror = "auto"
 	}
@@ -128,7 +130,8 @@ func deployToNode(
 	_, _ = routerpkg.SyncRouterTime(client)
 
 	// 2. Prepare & Cache packages for this router's architecture
-	cacheKey := fmt.Sprintf("%s_%v_%s_%v", node.Arch, node.IsAPK, node.RecommendedEngine, cfg.InstallI18n)
+	// 2. Check package cache by target arch, package manager, engine, edition and i18n
+	cacheKey := fmt.Sprintf("%s_%v_%s_%s_%v", node.Arch, node.IsAPK, node.RecommendedEngine, cfg.TargetEdition, cfg.InstallI18n)
 
 	cacheMu.Lock()
 	cachedDir, hasCached := pkgCache[cacheKey]
@@ -144,7 +147,7 @@ func deployToNode(
 		}
 
 		// Download Tachyon packages
-		tachyonAssets, errRes := dlpkg.ResolveTachyonAssetsForArch(tachyonRel, node.IsAPK, cfg.InstallI18n, node.DistribArch, node.Arch)
+		tachyonAssets, errRes := dlpkg.ResolveTachyonAssetsForArchAndEdition(tachyonRel, node.IsAPK, cfg.InstallI18n, node.DistribArch, node.Arch, cfg.TargetEdition)
 		if errRes != nil {
 			_ = os.RemoveAll(stagingDir)
 			node.DeployError = errRes.Error()
@@ -170,13 +173,14 @@ func deployToNode(
 
 		// Download Engine packages
 		if node.RecommendedEngine != "skip" && node.RecommendedEngine != "" {
-			engineAssets, errEng := dlpkg.ResolveEngineAssets(
+			engineAssets, errEng := dlpkg.ResolveEngineAssetsForEdition(
 				ctx,
 				dlClient,
 				dlpkg.EngineType(node.RecommendedEngine),
 				node.DistribArch,
 				node.Arch,
 				node.IsAPK,
+				cfg.TargetEdition,
 			)
 			if errEng == nil && len(engineAssets) > 0 {
 				for _, ea := range engineAssets {
@@ -210,9 +214,9 @@ func deployToNode(
 		_ = copyFile(src, dst)
 	}
 
-	// 4. Generate runner script tailored to router's recommended engine and zRAM
+	// 4. Generate runner script tailored to router's recommended engine, edition and zRAM
 	notify("Генерация установочного скрипта...", 0.45)
-	_, err = routerStaging.WriteRunnerScript(node.RecommendedEngine, node.IsAPK, node.RecommendedZRAM)
+	_, err = routerStaging.WriteRunnerScriptWithEdition(node.RecommendedEngine, cfg.TargetEdition, node.IsAPK, node.RecommendedZRAM)
 	if err != nil {
 		node.DeployError = err.Error()
 		notify(fmt.Sprintf("Ошибка скрипта: %v", err), 0.0)

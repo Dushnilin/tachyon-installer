@@ -629,8 +629,8 @@ func (p ProfileData) Warnings() []string {
 	if p.RAMFree < 35.0 {
 		warnings = append(warnings, "[#e5484d]✗ Свободного ОЗУ менее 35 МБ. Рекомендуется выбрать ядро tachyon-core + zRAM.[-]")
 	}
-	if p.FlashFree > 0 && p.FlashFree < 8.0 {
-		warnings = append(warnings, "[#e5484d]✗ Мало места на Flash (< 8 МБ). Освободите память или подключите USB ExtRoot.[-]")
+	if p.FlashFree > 0 && p.FlashFree < 10.0 {
+		warnings = append(warnings, "[#e5484d]✗ Мало места на Flash (< 10 МБ). Выберите редакцию Light (_light) или подключите USB ExtRoot.[-]")
 	}
 	if p.Firewall == "fw3" {
 		warnings = append(warnings, "[#eab308]! Обнаружен устаревший брандмауэр fw3. Рекомендуется обновить OpenWrt до 22.03+.[-]")

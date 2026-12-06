@@ -24,7 +24,7 @@ const (
 func NormalizeEngine(engine string) EngineType {
 	e := strings.ToLower(strings.TrimSpace(engine))
 	switch e {
-	case "", "tachyon-core", "core", "sing-box", "sing-box-extended", "sing-box-extended-compressed", "sing-box-tiny", "sing-box-lx":
+	case "", "tachyon-core", "tachyon-core-light", "core", "sing-box", "sing-box-extended", "sing-box-extended-compressed", "sing-box-tiny", "sing-box-lx":
 		return EngineTachyonCore
 	case "skip":
 		return EngineSkip
